@@ -142,6 +142,8 @@ Context admission is also Rust-owned. For each generation, the llama.cpp adapter
 
 Model-fit calculation is likewise a Rust policy decision, not renderer arithmetic. `list_model_fit_estimates` refreshes the hardware snapshot and evaluates each ready GGUF against the currently verified CPU route using file size, metadata-derived KV cache at the bounded runtime context, conservative runtime overhead, current available RAM, and an explicit system reserve. The result includes fit label, confidence, assumptions, components, and headroom. Chat treats probe failure as an unknown advisory state so hardware telemetry cannot block workspace startup, while a successful known over-budget estimate disables that choice. CUDA/Vulkan/projector estimates remain unavailable until their engine packages and compatibility probes are concrete.
 
+The GGUF reader retains `general.type` alongside architecture. Rust derives `chatRole` on inspection and database reads and checks the role again after re-verification at engine start. Projector and adapter files stay indexed but cannot start a chat session. Runtime status exposes `packageState` separately from process lifecycle so a retained terminal session cannot hide a package removal.
+
 ## SQLite schema
 
 SQLite runs in WAL mode with foreign keys enabled and a busy timeout. Large files stay outside the database.

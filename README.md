@@ -82,6 +82,9 @@ The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.c
 
 ### First-Test Troubleshooting
 
+- For a runtime warning, open Model Manager and install, reverify or reinstall the pinned CPU package as indicated. A verified GGUF header alone cannot guarantee a successful load.
+- `Projector only` and `Adapter only` files need a base model. Select the language GGUF for Chat. Recognized Qwen2-VL and Qwen3-VL files can attempt text chat. Image input and projector pairing are still pending.
+
 - If an imported model does not appear in Chat, return to Model Manager and confirm that its verification state is `Ready`, then reopen Chat so it refreshes the model library.
 - If Chat says `No model selected`, choose the model from the selector rather than typing into the composer. The composer stays disabled until the matching runtime session is ready.
 - If a model is disabled as `Not recommended`, current free RAM after NeuraLoc-Core's system reserve is below its conservative CPU estimate. Close memory-heavy applications or choose a smaller/stronger quantization; the current checkpoint does not silently override the safety gate.

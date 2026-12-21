@@ -39,6 +39,7 @@ pub struct EngineSessionRequest {
 pub struct EngineRuntimeStatus {
     pub engine_id: String,
     pub package_id: String,
+    pub package_state: Option<EnginePackageState>,
     pub lifecycle: EngineLifecycle,
     pub session_id: Option<String>,
     pub process_id: Option<String>,
@@ -124,6 +125,9 @@ impl EngineRuntimeService {
             ));
         }
 
+        if let Some(reason) = model.chat_role.load_block() {
+            return Err(AppError::Engine(reason.into()));
+        }
         let package = self.packages.verify(LLAMA_CPP_CPU_PACKAGE_ID).await?;
         if package.state != EnginePackageState::Ready
             || package.engine_id != "llama.cpp"
@@ -212,6 +216,11 @@ impl EngineRuntimeService {
             return Ok(EngineRuntimeStatus {
                 engine_id: "llama.cpp".into(),
                 package_id: LLAMA_CPP_CPU_PACKAGE_ID.into(),
+                package_state: if snapshot.process.state.is_terminal() {
+                    self.package_state()?
+                } else {
+                    Some(EnginePackageState::Ready)
+                },
                 lifecycle: snapshot.process.state,
                 session_id: Some(snapshot.session_id),
                 process_id: Some(snapshot.process_id),
@@ -227,16 +236,12 @@ impl EngineRuntimeService {
             });
         }
 
-        let package_ready = self
-            .packages
-            .statuses()?
-            .into_iter()
-            .find(|status| status.manifest.id == LLAMA_CPP_CPU_PACKAGE_ID)
-            .and_then(|status| status.installation)
-            .is_some_and(|record| record.state == EnginePackageState::Ready);
+        let package_state = self.package_state()?;
+        let package_ready = package_state == Some(EnginePackageState::Ready);
         Ok(EngineRuntimeStatus {
             engine_id: "llama.cpp".into(),
             package_id: LLAMA_CPP_CPU_PACKAGE_ID.into(),
+            package_state,
             lifecycle: if package_ready {
                 EngineLifecycle::Installed
             } else {
@@ -258,6 +263,16 @@ impl EngineRuntimeService {
                 "Install and verify the llama.cpp CPU runtime to load a model.".into()
             },
         })
+    }
+
+    fn package_state(&self) -> AppResult<Option<EnginePackageState>> {
+        Ok(self
+            .packages
+            .statuses()?
+            .into_iter()
+            .find(|status| status.manifest.id == LLAMA_CPP_CPU_PACKAGE_ID)
+            .and_then(|status| status.installation)
+            .map(|record| record.state))
     }
 
     pub async fn logs(&self, session_id: &str) -> AppResult<EngineLogSnapshot> {

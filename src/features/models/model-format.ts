@@ -1,4 +1,31 @@
-import type { ModelRecord } from "../../types/domain";
+import type { EngineRuntimeStatus, ModelRecord } from "../../types/domain";
+
+export function runtimeBlock(status: EngineRuntimeStatus | null): string | null {
+  if (!status) return "Checking CPU runtime";
+  switch (status.packageState) {
+    case "ready": return null;
+    case "invalid": return "Reverify the CPU runtime";
+    case "installing": return "CPU runtime installing";
+    case "missing": return "Reinstall the CPU runtime";
+    case null: return "Install the CPU runtime";
+  }
+}
+
+export function modelBlock(model: ModelRecord): string | null {
+  if (model.verificationState !== "ready") {
+    return { missing: "File missing", invalid: "Invalid GGUF", metadata_pending: "Inspecting" }[model.verificationState];
+  }
+  if (model.chatRole === "projector") return "Projector only";
+  if (model.chatRole === "adapter") return "Adapter only";
+  return null;
+}
+
+export function modelAdvisory(model: ModelRecord): string | null {
+  if (modelBlock(model)) return null;
+  if (model.chatRole === "vision") return "Text only. No vision projector is paired.";
+  if (!model.ggufMetadata?.hasChatTemplate) return "No embedded chat template. Runtime validation required.";
+  return null;
+}
 
 export function formatParameterCount(value: number | null | undefined): string | null {
   if (!value) return null;

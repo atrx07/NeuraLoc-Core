@@ -96,6 +96,7 @@ export interface GgufMetadata {
 }
 
 export interface ModelRecord {
+  chatRole: "unconfirmed" | "projector" | "adapter" | "vision";
   id: string;
   kind: string;
   displayName: string;
@@ -231,6 +232,7 @@ export type EngineLifecycle =
   | "error";
 
 export interface EngineRuntimeStatus {
+  packageState: EnginePackageState | null;
   engineId: string;
   packageId: string;
   lifecycle: EngineLifecycle;

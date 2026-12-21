@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineRuntimeStatus, ModelFitEstimate, ModelRecord } from "../../types/domain";
+import { modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
 import {
   chatModelLabel,
   fitLabel,
@@ -12,6 +13,7 @@ import {
 
 function model(id: string, state: ModelRecord["verificationState"]): ModelRecord {
   return {
+    chatRole: "unconfirmed",
     id,
     kind: "llm",
     displayName: id === "ready" ? "Qwen3 4B" : "Missing model",
@@ -140,8 +142,22 @@ describe("legacy chat preference", () => {
   });
 });
 
+it("excludes standalone components even with a good fit, but retains text chat for vision models", () => {
+  const base = model("ready", "ready");
+  const projector = { ...base, chatRole: "projector" as const };
+  const vision = { ...base, id: "vision", chatRole: "vision" as const };
+  const groups = groupChatModels([projector, vision], [estimate("ready", "good")]);
+  expect(groups.unavailable).toEqual([projector]);
+  expect(groups.verified).toEqual([vision]);
+  expect(rememberedChatModelId([projector], "ready", "ready")).toBeNull();
+  expect(modelBlock({ ...base, chatRole: "adapter" })).toBe("Adapter only");
+  expect(chatModelLabel(vision)).toContain("No vision projector");
+  expect(modelAdvisory({ ...base, ggufMetadata: null })).toContain("template");
+});
+
 describe("selected model readiness", () => {
   const status: EngineRuntimeStatus = {
+    packageState: "ready",
     engineId: "llama.cpp",
     packageId: "cpu",
     lifecycle: "ready",
@@ -157,6 +173,13 @@ describe("selected model readiness", () => {
     exitCode: null,
     detail: "Ready",
   };
+
+  it("explains package failures independently of the last session", () => {
+    expect(runtimeBlock(status)).toBeNull();
+    expect(runtimeBlock({ ...status, lifecycle: "stopped", packageState: null })).toContain("Install");
+    expect(runtimeBlock({ ...status, packageState: "invalid" })).toContain("Reverify");
+    expect(runtimeBlock({ ...status, packageState: "missing" })).toContain("Reinstall");
+  });
 
   it("requires both ready lifecycle and matching identity", () => {
     expect(isSelectedModelReady("ready", status)).toBe(true);

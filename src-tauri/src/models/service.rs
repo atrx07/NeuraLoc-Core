@@ -23,8 +23,8 @@ use super::{
     path_grants::{GrantedModelFile, PathGrantService},
     repository::ModelRepository,
     types::{
-        ImportModelOutcome, ModelFitEstimate, ModelRecord, ModelScanIssue, ModelScanProgress,
-        ModelScanSummary, ScanModelFolderRequest, ScanPhase, VerificationState,
+        ChatRole, ImportModelOutcome, ModelFitEstimate, ModelRecord, ModelScanIssue,
+        ModelScanProgress, ModelScanSummary, ScanModelFolderRequest, ScanPhase, VerificationState,
     },
 };
 
@@ -58,6 +58,7 @@ impl ModelService {
             .list()?
             .into_iter()
             .filter(|model| model.verification_state == VerificationState::Ready)
+            .filter(|model| model.chat_role.load_block().is_none())
             .map(|model| estimate_cpu_fit(&model, hardware))
             .collect())
     }
@@ -81,6 +82,7 @@ impl ModelService {
             verification_state: VerificationState::MetadataPending,
             verification_error: None,
             gguf_metadata: None,
+            chat_role: ChatRole::Unconfirmed,
             modified_at_unix_ms: granted.modified_at_unix_ms,
             imported_at: now.clone(),
             last_verified_at: None,
@@ -120,6 +122,7 @@ impl ModelService {
                 model.verification_state = VerificationState::Invalid;
                 model.verification_error = Some(error.to_string());
                 model.gguf_metadata = None;
+                model.chat_role = ChatRole::Unconfirmed;
                 model.last_verified_at = Some(now);
             }
         }
@@ -301,6 +304,7 @@ fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verifie
                 .cloned()
                 .unwrap_or_else(|| granted.display_name.clone());
             model.family = metadata.architecture.clone();
+            model.chat_role = metadata.chat_role();
             model.gguf_metadata = Some(metadata);
             model.verification_state = VerificationState::Ready;
             model.verification_error = None;
@@ -309,6 +313,7 @@ fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verifie
             model.display_name = granted.display_name.clone();
             model.family = None;
             model.gguf_metadata = None;
+            model.chat_role = ChatRole::Unconfirmed;
             model.verification_state = VerificationState::Invalid;
             model.verification_error = Some(error.to_string());
         }
@@ -363,6 +368,29 @@ mod tests {
     fn new_service(directory: &TestDirectory) -> ModelService {
         let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
         ModelService::new(database)
+    }
+
+    #[test]
+    fn classifies_projection_and_adapter_files_without_guessing_from_filenames() {
+        use crate::models::gguf::write_typed_gguf;
+
+        let directory = TestDirectory::new();
+        let path = directory.0.join("mmproj.gguf");
+        let service = new_service(&directory);
+        for (kind, architecture, role, blocked) in [
+            ("model", "clip", ChatRole::Projector, true),
+            ("mmproj", "unknown", ChatRole::Projector, true),
+            ("adapter", "qwen3vl", ChatRole::Adapter, true),
+            ("model", "qwen3vl", ChatRole::Vision, false),
+            ("model", "unknown", ChatRole::Unconfirmed, false),
+        ] {
+            write_typed_gguf(&path, kind, architecture);
+            let imported = service.import_model(path.to_str().unwrap()).unwrap();
+            assert_eq!(imported.model.chat_role, role);
+            let stored = service.list().unwrap().pop().unwrap();
+            assert_eq!(stored.chat_role, role);
+            assert_eq!(stored.chat_role.load_block().is_some(), blocked);
+        }
     }
 
     #[test]

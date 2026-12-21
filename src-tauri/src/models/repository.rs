@@ -7,7 +7,7 @@ use crate::{
     storage::Database,
 };
 
-use super::types::{GgufMetadata, ModelRecord, VerificationState};
+use super::types::{ChatRole, GgufMetadata, ModelRecord, VerificationState};
 
 const MODEL_COLUMNS: &str = "
     id, kind, display_name, family, format, path, size_bytes, sha256,
@@ -221,6 +221,9 @@ impl TryFrom<StoredModel> for ModelRecord {
             sha256: value.sha256,
             verification_state,
             verification_error: value.verification_error,
+            chat_role: gguf_metadata
+                .as_ref()
+                .map_or(ChatRole::Unconfirmed, GgufMetadata::chat_role),
             gguf_metadata,
             modified_at_unix_ms: value.modified_at_unix_ms,
             imported_at: value.imported_at,

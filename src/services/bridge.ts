@@ -547,6 +547,7 @@ function demoEnginePackageStatus(): EnginePackageStatus {
 
 function demoModelRecord(): ModelRecord {
   return {
+    chatRole: "unconfirmed",
     id: "demo-model-1",
     kind: "llm",
     displayName: "Qwen3 4B",
@@ -599,6 +600,7 @@ function demoModelFitEstimate(): ModelFitEstimate {
 
 function demoEngineStatus(): EngineRuntimeStatus {
   return {
+    packageState: null,
     engineId: "llama.cpp",
     packageId: "llama.cpp-b9986-windows-x86_64-cpu",
     lifecycle: "notInstalled",

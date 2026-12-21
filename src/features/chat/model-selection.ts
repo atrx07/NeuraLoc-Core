@@ -1,5 +1,6 @@
 import type { EngineRuntimeStatus, ModelFitEstimate, ModelRecord } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
+import { modelAdvisory, modelBlock } from "../models/model-format";
 
 const activeLifecycles = new Set([
   "starting",
@@ -19,7 +20,7 @@ export function groupChatModels(models: ModelRecord[], estimates: ModelFitEstima
 } {
   const sorted = [...models].sort((left, right) => left.displayName.localeCompare(right.displayName));
   const estimatesById = new Map(estimates.map((estimate) => [estimate.modelId, estimate]));
-  const verified = sorted.filter((model) => model.verificationState === "ready");
+  const verified = sorted.filter((model) => !modelBlock(model));
   return {
     verified,
     recommended: verified.filter((model) => {
@@ -33,12 +34,13 @@ export function groupChatModels(models: ModelRecord[], estimates: ModelFitEstima
     notRecommended: verified.filter(
       (model) => estimatesById.get(model.id)?.fit === "not_recommended",
     ),
-    unavailable: sorted.filter((model) => model.verificationState !== "ready"),
+    unavailable: sorted.filter((model) => !!modelBlock(model)),
   };
 }
 
 export function chatModelLabel(model: ModelRecord, estimate?: ModelFitEstimate): string {
   const details = [
+    modelAdvisory(model),
     model.ggufMetadata?.quantization,
     formatBytes(model.sizeBytes),
     estimate && `${fitLabel(estimate.fit)} / ${formatBytes(estimate.estimatedRamBytes)} RAM`,
@@ -70,7 +72,7 @@ export function rememberedChatModelId(
   // Keep an unavailable historical binding visible until the user starts a new chat.
   if (conversationModelId) return conversationModelId;
   for (const id of [activeModelId, storedModelId]) {
-    if (id && models.some((model) => model.id === id && model.verificationState === "ready")) return id;
+    if (id && models.some((model) => model.id === id && !modelBlock(model))) return id;
   }
   return null;
 }

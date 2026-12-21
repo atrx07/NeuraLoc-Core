@@ -29,7 +29,7 @@ import type {
   ModelVerificationState,
 } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
-import { modelMetadataLabels } from "./model-format";
+import { modelAdvisory, modelBlock, modelMetadataLabels, runtimeBlock } from "./model-format";
 
 const stateLabels: Record<ModelVerificationState, string> = {
   metadata_pending: "Inspecting",
@@ -124,7 +124,7 @@ export function ModelManagerView() {
     ].some((value) => value.toLocaleLowerCase().includes(needle)));
   }, [models, query]);
 
-  const readyCount = models.filter((model) => model.verificationState === "ready").length;
+  const readyCount = models.filter((model) => !modelBlock(model)).length;
   const totalBytes = models.reduce((total, model) => total + model.sizeBytes, 0);
 
   async function importFile() {
@@ -251,6 +251,7 @@ export function ModelManagerView() {
       await loadEnginePackages();
       setError(errorMessage(caught, "The llama.cpp runtime failed verification."));
     } finally {
+      await loadEngineStatus();
       setRuntimeOperation(null);
     }
   }
@@ -408,17 +409,23 @@ export function ModelManagerView() {
               const working = workingModelId === model.id;
               const engineActive = isEngineActive(runtimeStatus);
               const loadedHere = runtimeStatus?.modelId === model.id;
+              const stop = loadedHere && engineActive;
+              const block = modelBlock(model) ?? runtimeBlock(runtimeStatus);
+              const note = model.verificationError ?? block ?? modelAdvisory(model);
               return <tr key={model.id}>
                 <td><div className="model-primary"><strong>{model.displayName}</strong><span title={model.path}>{model.path}</span></div></td>
                 <td><div className="model-metadata">{metadata.length > 0 ? metadata.map((label) => <span key={label}>{label}</span>) : <em>Metadata unavailable</em>}</div></td>
                 <td className="model-size">{formatBytes(model.sizeBytes)}</td>
-                <td><div className="verification-cell"><span className={`model-state ${model.verificationState}`}>{stateLabels[model.verificationState]}</span>{model.verificationError && <small title={model.verificationError}>{model.verificationError}</small>}</div></td>
+                <td><div className="verification-cell">
+                  <span className={`model-state ${model.verificationState}`}>{model.verificationState === "ready" && modelBlock(model) ? "Component" : stateLabels[model.verificationState]}</span>
+                  {note && <small className={model.verificationError ? undefined : "model-note"} title={note}>{note}</small>}
+                </div></td>
                 <td><div className="row-actions">
                   <button
                     className={`icon-button ${loadedHere && engineActive ? "danger-action" : ""}`}
-                    disabled={(working && !(loadedHere && engineActive)) || (engineOperation !== null && !(engineOperation === "start" && loadedHere && engineActive)) || model.verificationState !== "ready" || (engineActive && !loadedHere)}
+                    disabled={stop ? engineOperation === "stop" : working || !!engineOperation || !!runtimeOperation || !!block || engineActive}
                     onClick={() => loadedHere && engineActive ? void stopRuntime() : void startModel(model)}
-                    title={loadedHere && engineActive ? "Stop loaded model" : engineActive ? "Another model is loaded" : "Load model"}
+                    title={stop ? "Stop loaded model" : block ?? (engineActive ? "Another model is loaded" : "Load model")}
                     type="button"
                   >{working && engineOperation === "start" ? <LoaderCircle className="spin" size={16} /> : loadedHere && engineActive ? <Square size={15} /> : <Play size={16} />}</button>
                   <button className="icon-button" disabled={working} onClick={() => void reverify(model)} title="Reverify model" type="button">{working ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}</button>

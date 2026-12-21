@@ -329,6 +329,7 @@ p { color: var(--muted); line-height: 1.55; }
 .model-size { color: var(--muted); white-space: nowrap; }
 .verification-cell { min-width: 0; display: grid; justify-items: start; gap: 5px; }
 .verification-cell small { max-width: 100%; overflow: hidden; color: var(--danger); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.verification-cell .model-note { color: var(--amber); white-space: normal; line-height: 1.4; }
 .model-state { display: inline-flex; padding: 4px 6px; border-radius: 4px; font-size: 9px; font-weight: 700; }
 .model-state.ready { color: var(--accent-strong); background: var(--accent-soft); }
 .model-state.metadata_pending { color: var(--muted); background: var(--surface-hover); }

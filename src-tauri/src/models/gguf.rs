@@ -58,6 +58,7 @@ pub fn inspect_gguf(path: &Path) -> AppResult<GgufMetadata> {
 
         match key.as_str() {
             "general.architecture" => metadata.architecture = parsed.scalar_string(),
+            "general.type" => metadata.general_type = parsed.scalar_string(),
             "general.name" => metadata.name = parsed.scalar_string(),
             "general.file_type" => {
                 metadata.file_type = parsed
@@ -378,6 +379,11 @@ impl ParsedValue {
 
 #[cfg(test)]
 pub(crate) fn write_test_gguf(path: &Path) {
+    write_typed_gguf(path, "model", "llama");
+}
+
+#[cfg(test)]
+pub(crate) fn write_typed_gguf(path: &Path, kind: &str, architecture: &str) {
     use std::io::Write;
 
     fn write_string(file: &mut File, value: &str) {
@@ -404,8 +410,9 @@ pub(crate) fn write_test_gguf(path: &Path) {
     file.write_all(GGUF_MAGIC).unwrap();
     file.write_all(&3_u32.to_le_bytes()).unwrap();
     file.write_all(&0_u64.to_le_bytes()).unwrap();
-    file.write_all(&8_u64.to_le_bytes()).unwrap();
-    write_string_value(&mut file, "general.architecture", "llama");
+    file.write_all(&9_u64.to_le_bytes()).unwrap();
+    write_string_value(&mut file, "general.type", kind);
+    write_string_value(&mut file, "general.architecture", architecture);
     write_string_value(&mut file, "general.name", "Test Model");
     write_u32_value(&mut file, "general.file_type", 15);
     write_u64_value(&mut file, "general.parameter_count", 7_000_000_000);
@@ -430,6 +437,7 @@ mod tests {
         write_test_gguf(&path);
         let metadata = inspect_gguf(&path).unwrap();
         assert_eq!(metadata.architecture.as_deref(), Some("llama"));
+        assert_eq!(metadata.general_type.as_deref(), Some("model"));
         assert_eq!(metadata.quantization.as_deref(), Some("Q4_K_M"));
         assert_eq!(metadata.context_length, Some(32_768));
         assert_eq!(metadata.layer_count, Some(32));

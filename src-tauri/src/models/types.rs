@@ -42,6 +42,7 @@ pub struct GgufMetadata {
     pub tensor_count: u64,
     pub metadata_count: u64,
     pub architecture: Option<String>,
+    pub general_type: Option<String>,
     pub name: Option<String>,
     pub file_type: Option<u32>,
     pub quantization: Option<String>,
@@ -52,6 +53,46 @@ pub struct GgufMetadata {
     pub has_chat_template: bool,
     pub metadata_bytes: u64,
     pub metadata_preview: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRole {
+    Unconfirmed,
+    Vision,
+    Projector,
+    Adapter,
+}
+
+impl GgufMetadata {
+    pub fn chat_role(&self) -> ChatRole {
+        // Older records may only have general.type in their bounded preview.
+        let kind = self.general_type.as_deref().or_else(|| {
+            self.metadata_preview
+                .get("general.type")
+                .and_then(Value::as_str)
+        });
+        match kind {
+            Some("mmproj") => return ChatRole::Projector,
+            Some("adapter") => return ChatRole::Adapter,
+            _ => {}
+        }
+        match self.architecture.as_deref() {
+            Some("clip" | "mmproj") => ChatRole::Projector,
+            Some("qwen2vl" | "qwen3vl" | "qwen3vlmoe") => ChatRole::Vision,
+            _ => ChatRole::Unconfirmed,
+        }
+    }
+}
+
+impl ChatRole {
+    pub fn load_block(self) -> Option<&'static str> {
+        match self {
+            Self::Projector => Some("This GGUF is a projector. Select its base language model."),
+            Self::Adapter => Some("This GGUF is an adapter. Select its base language model."),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +109,7 @@ pub struct ModelRecord {
     pub verification_state: VerificationState,
     pub verification_error: Option<String>,
     pub gguf_metadata: Option<GgufMetadata>,
+    pub chat_role: ChatRole,
     pub modified_at_unix_ms: i64,
     pub imported_at: String,
     pub last_verified_at: Option<String>,

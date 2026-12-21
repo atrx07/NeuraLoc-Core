@@ -63,6 +63,7 @@ import {
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
 import { formatBytes } from "../../utils/format";
+import { modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
 
 const LAST_PROMPT_KEY = "neuraloc.lastPromptVersionId";
 const LAST_CONVERSATION_KEY = "neuraloc.lastConversationId";
@@ -290,10 +291,11 @@ export function ChatWorkspace() {
   const selectedModelFit = selectedModelId ? fitsByModelId.get(selectedModelId) ?? null : null;
   const selectedModelBlocked = isModelFitBlocked(selectedModelFit);
   const activeConversation = conversations.find((conversation) => conversation.id === conversationId) ?? null;
-  const modelReady = !modelOperation && selectedModel?.verificationState === "ready"
+  const runtimeIssue = runtimeBlock(runtimeStatus);
+  const runtimeAvailable = !runtimeIssue;
+  const modelReady = runtimeAvailable && !modelOperation && !!selectedModel && !modelBlock(selectedModel)
     && isSelectedModelReady(selectedModelId, runtimeStatus);
   const generating = activeJobId !== null;
-  const runtimeAvailable = runtimeStatus?.lifecycle !== "notInstalled";
   const chatMetrics = useMemo(
     () => calculateChatMetrics(
       messages,
@@ -424,7 +426,7 @@ export function ChatWorkspace() {
       if (runtimeStatus?.sessionId && isEngineActive(runtimeStatus)) await stopModel();
       return;
     }
-    const model = models.find((candidate) => candidate.id === value && candidate.verificationState === "ready");
+    const model = models.find((candidate) => candidate.id === value && !modelBlock(candidate));
     if (!model) return;
     const estimate = fitsByModelId.get(model.id);
     if (isModelFitBlocked(estimate)) {
@@ -468,8 +470,9 @@ export function ChatWorkspace() {
 
   async function loadModel(model: ModelRecord) {
     setError(null);
-    if (!runtimeAvailable) {
-      setError("Install and verify the llama.cpp CPU runtime before loading a model.");
+    const issue = modelBlock(model) ?? runtimeIssue;
+    if (issue) {
+      setError(issue);
       return;
     }
     if (isModelFitBlocked(fitsByModelId.get(model.id))) {
@@ -694,10 +697,9 @@ export function ChatWorkspace() {
     autoScrollToBottom.current = distanceFromBottom <= AUTO_SCROLL_THRESHOLD_PX;
   }
 
-  const statusCopy = chatStatus(runtimeStatus, selectedModel);
-  const loadBlock = selectedModel?.verificationState !== "ready" ? "Model unavailable"
-    : !runtimeAvailable ? "Runtime required"
-    : selectedModelBlocked ? "Memory budget exceeded" : null;
+  const selectionIssue = selectedModel ? modelBlock(selectedModel) : selectedModelId ? "File missing" : null;
+  const statusCopy = selectionIssue ?? runtimeIssue ?? chatStatus(runtimeStatus, selectedModel);
+  const loadBlock = selectionIssue ?? runtimeIssue ?? (selectedModelBlocked ? "Memory budget exceeded" : null);
   const loadButton = selectedModel && !modelReady && !generating && (
     <button
       className="primary-button"
@@ -774,7 +776,7 @@ export function ChatWorkspace() {
           <option value="none">No model selected</option>
           {selectedModelId && !models.some((model) => model.id === selectedModelId)
             && <option disabled value={selectedModelId}>{activeConversation?.modelName ?? "Saved model"} - unavailable</option>}
-          {!runtimeAvailable && groups.verified.length > 0 && <optgroup label="Missing backend">
+          {runtimeIssue && groups.verified.length > 0 && <optgroup label={runtimeIssue}>
             {groups.verified.map((model) => <option disabled key={model.id} value={model.id}>{chatModelLabel(model, fitsByModelId.get(model.id))}</option>)}
           </optgroup>}
           {runtimeAvailable && groups.recommended.length > 0 && <optgroup label="Recommended">
@@ -787,7 +789,7 @@ export function ChatWorkspace() {
             {groups.notRecommended.map((model) => <option disabled key={model.id} value={model.id}>{chatModelLabel(model, fitsByModelId.get(model.id))}</option>)}
           </optgroup>}
           {groups.unavailable.length > 0 && <optgroup label="Unavailable">
-            {groups.unavailable.map((model) => <option disabled key={model.id} value={model.id}>{model.displayName} - {model.verificationState}</option>)}
+            {groups.unavailable.map((model) => <option disabled key={model.id} value={model.id}>{model.displayName} - {modelBlock(model)}</option>)}
           </optgroup>}
           <option value="manage">Manage models...</option>
         </select></label>
@@ -829,12 +831,14 @@ export function ChatWorkspace() {
         <h2>{modelReady ? "Ready for local chat" : "Start a local conversation"}</h2>
         <p>{modelReady
           ? `${selectedModel?.displayName ?? "Your model"} is loaded and ready.`
-          : selectedModel && !runtimeAvailable
-            ? "Install and verify the llama.cpp CPU runtime before loading this model."
+          : selectionIssue
+            ? `${selectionIssue}. Check the original model in Model Manager.`
+          : runtimeIssue && models.length > 0
+            ? `${runtimeIssue} in Model Manager.`
             : selectedModelBlocked
             ? selectedModelFit?.reason ?? "This model exceeds the current CPU memory budget."
             : selectedModel
-              ? `${selectedModel.displayName} is selected but not loaded.`
+              ? modelAdvisory(selectedModel) ?? `${selectedModel.displayName} is selected but not loaded.`
             : "Select an installed GGUF model and a system prompt. Messages stay on this device."}</p>
         {loadButton}
         {!selectedModel && <button className="secondary-button" onClick={() => setActiveView("models")} type="button"><Download size={16} /> Find a model</button>}
