@@ -8,6 +8,8 @@ use crate::{
     storage::Database,
 };
 
+const MAX_MODEL_ID_BYTES: usize = 128;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -38,6 +40,7 @@ pub struct AppSettings {
     pub api_enabled: bool,
     pub api_port: u16,
     pub lan_access: bool,
+    pub last_model_id: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -52,6 +55,7 @@ impl Default for AppSettings {
             api_enabled: false,
             api_port: 11434,
             lan_access: false,
+            last_model_id: None,
         }
     }
 }
@@ -68,6 +72,15 @@ pub struct SettingsPatch {
     pub api_enabled: Option<bool>,
     pub api_port: Option<u16>,
     pub lan_access: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_model_patch")]
+    pub last_model_id: Option<Option<String>>,
+}
+
+// Omission keeps the preference. A present JSON null explicitly clears it.
+fn deserialize_model_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 pub struct SettingsService {
@@ -94,7 +107,8 @@ impl SettingsService {
     }
 
     pub fn update(&self, patch: SettingsPatch) -> AppResult<AppSettings> {
-        let mut next = self.get();
+        let mut current = self.current.write();
+        let mut next = current.clone();
         if let Some(value) = patch.theme {
             next.theme = value;
         }
@@ -132,6 +146,9 @@ impl SettingsService {
         if let Some(value) = patch.lan_access {
             next.lan_access = value;
         }
+        if let Some(value) = patch.last_model_id {
+            next.last_model_id = validate_model_id(value)?;
+        }
         if !next.internet_access {
             next.web_search = false;
         }
@@ -143,7 +160,94 @@ impl SettingsService {
             AppError::InvalidSetting(format!("settings could not be serialized: {error}"))
         })?;
         self.database.put_setting("app", &json)?;
-        *self.current.write() = next.clone();
+        *current = next.clone();
         Ok(next)
+    }
+}
+
+fn validate_model_id(value: Option<String>) -> AppResult<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_empty()
+        || value.len() > MAX_MODEL_ID_BYTES
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        return Err(AppError::InvalidSetting(
+            "last model ID must be a bounded single-line identifier".into(),
+        ));
+    }
+    Ok(Some(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn database() -> (Arc<Database>, std::path::PathBuf) {
+        let directory = std::env::temp_dir().join(format!("neuraloc-settings-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        (
+            Arc::new(Database::open(&directory.join("test.db")).unwrap()),
+            directory,
+        )
+    }
+
+    #[test]
+    fn loads_legacy_settings_and_persists_model_preference() {
+        let (database, directory) = database();
+        database.put_setting("app", r#"{"theme":"dark","performanceProfile":"balanced","keepModelsLoaded":false,"idleUnloadMinutes":15,"internetAccess":false,"webSearch":false,"apiEnabled":false,"apiPort":11434,"lanAccess":false}"#).unwrap();
+        let service = SettingsService::load(Arc::clone(&database)).unwrap();
+
+        assert_eq!(service.get().last_model_id, None);
+        let updated = service
+            .update(serde_json::from_str(r#"{"lastModelId":"model-1"}"#).unwrap())
+            .unwrap();
+        assert_eq!(updated.last_model_id.as_deref(), Some("model-1"));
+        service
+            .update(serde_json::from_str(r#"{"idleUnloadMinutes":30}"#).unwrap())
+            .unwrap();
+
+        drop(service);
+        drop(database);
+        let reopened = Arc::new(Database::open(&directory.join("test.db")).unwrap());
+        let service = SettingsService::load(Arc::clone(&reopened)).unwrap();
+        assert_eq!(service.get().last_model_id.as_deref(), Some("model-1"));
+
+        let cleared = service
+            .update(serde_json::from_str(r#"{"lastModelId":null}"#).unwrap())
+            .unwrap();
+        assert_eq!(cleared.last_model_id, None);
+        drop(service);
+        drop(reopened);
+        let reopened = Arc::new(Database::open(&directory.join("test.db")).unwrap());
+        let settings = SettingsService::load(reopened).unwrap().get();
+        assert_eq!(settings.last_model_id, None);
+        assert_eq!(settings.idle_unload_minutes, 30);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_model_preferences_without_changing_settings() {
+        let (database, directory) = database();
+        let service = SettingsService::load(Arc::clone(&database)).unwrap();
+        service
+            .update(serde_json::from_str(r#"{"lastModelId":"valid"}"#).unwrap())
+            .unwrap();
+        for id in ["", " leading", "trailing ", "model\n1", &"x".repeat(129)] {
+            let patch = serde_json::json!({"lastModelId": id, "idleUnloadMinutes": 60});
+            let result = service.update(serde_json::from_value(patch).unwrap());
+            assert!(matches!(result, Err(AppError::InvalidSetting(_))));
+        }
+        assert_eq!(service.get().last_model_id.as_deref(), Some("valid"));
+        assert_eq!(service.get().idle_unload_minutes, 15);
+        drop(service);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

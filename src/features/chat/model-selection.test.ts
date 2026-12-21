@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineRuntimeStatus, ModelFitEstimate, ModelRecord } from "../../types/domain";
 import {
   chatModelLabel,
@@ -6,6 +6,8 @@ import {
   groupChatModels,
   isModelFitBlocked,
   isSelectedModelReady,
+  migrateModelPreference,
+  rememberedChatModelId,
 } from "./model-selection";
 
 function model(id: string, state: ModelRecord["verificationState"]): ModelRecord {
@@ -84,6 +86,58 @@ it("separates tight and over-budget models", () => {
   expect(fitLabel("not_recommended")).toBe("Not recommended");
   expect(isModelFitBlocked(estimate("oversized", "not_recommended"))).toBe(true);
   expect(isModelFitBlocked(estimate("tight", "tight"))).toBe(false);
+});
+
+it("prefers an active ready model before the persisted global preference", () => {
+  const models = [model("active", "ready"), model("stored", "ready"), model("missing", "missing")];
+
+  expect(rememberedChatModelId(models, "active", "stored")).toBe("active");
+  expect(rememberedChatModelId(models, null, "stored")).toBe("stored");
+  expect(rememberedChatModelId(models, null, "missing")).toBeNull();
+  expect(rememberedChatModelId(models, "removed", "stored")).toBe("stored");
+  expect(rememberedChatModelId(models, null, "removed")).toBeNull();
+  expect(rememberedChatModelId(models, null, null)).toBeNull();
+});
+
+it("keeps a conversation bound even when its model is unavailable or another is loaded", () => {
+  const models = [model("active", "ready"), model("stored", "ready")];
+  expect(rememberedChatModelId(models, "active", "stored", "removed")).toBe("removed");
+  expect(rememberedChatModelId(models, "active", "stored", "stored")).toBe("stored");
+});
+
+describe("legacy chat preference", () => {
+  const models = [model("old", "ready"), model("missing", "missing")];
+  afterEach(() => vi.unstubAllGlobals());
+
+  function legacyStorage(value: string) {
+    const localStorage = { getItem: () => value, removeItem: vi.fn() };
+    vi.stubGlobal("window", { localStorage });
+    return localStorage;
+  }
+
+  it("moves a ready selection to settings and removes the old key after success", async () => {
+    const storage = legacyStorage("old");
+    const save = vi.fn().mockResolvedValue(undefined);
+    expect(await migrateModelPreference(models, null, save)).toBe("old");
+    expect(save).toHaveBeenCalledWith("old");
+    expect(storage.removeItem).toHaveBeenCalledWith("neuraloc.lastModelId");
+  });
+
+  it("never replaces an existing setting or imports unavailable models", async () => {
+    const save = vi.fn();
+    legacyStorage("old");
+    expect(await migrateModelPreference(models, "new", save)).toBe("new");
+    legacyStorage("missing");
+    expect(await migrateModelPreference(models, null, save)).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selection usable and retries later if the write fails", async () => {
+    const storage = legacyStorage("old");
+    const save = vi.fn().mockRejectedValue(new Error("unavailable"));
+    expect(await migrateModelPreference(models, null, save)).toBe("old");
+    expect(storage.removeItem).not.toHaveBeenCalled();
+  });
 });
 
 describe("selected model readiness", () => {

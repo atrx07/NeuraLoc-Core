@@ -52,16 +52,18 @@ import {
 } from "./conversation-history";
 import {
   chatModelLabel,
+  clearLegacyModelPreference,
   fitLabel,
   groupChatModels,
   isEngineActive,
   isModelFitBlocked,
   isSelectedModelReady,
+  migrateModelPreference,
+  rememberedChatModelId,
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
 import { formatBytes } from "../../utils/format";
 
-const LAST_MODEL_KEY = "neuraloc.lastModelId";
 const LAST_PROMPT_KEY = "neuraloc.lastPromptVersionId";
 const LAST_CONVERSATION_KEY = "neuraloc.lastConversationId";
 const AUTO_SCROLL_THRESHOLD_PX = 48;
@@ -80,7 +82,8 @@ export function ChatWorkspace() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationSearch, setConversationSearch] = useState("");
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const [preferredModelId, setPreferredModelId] = useState<string | null>(null);
+  const [conversationModelId, setConversationModelId] = useState<string | null>(null);
   const [selectedPrompt, setSelectedPrompt] = useState<PromptBinding | null>(null);
   const [modelOperation, setModelOperation] = useState<"load" | "stop" | null>(null);
   const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID());
@@ -111,13 +114,22 @@ export function ChatWorkspace() {
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     try {
-      const [availableModels, fits, status, availablePrompts, savedConversations] = await Promise.all([
+      const [availableModels, fits, status, availablePrompts, savedConversations, settings] = await Promise.all([
         bridge.listModels(),
         bridge.listModelFitEstimates().catch(() => []),
         bridge.getEngineStatus(),
         bridge.listPrompts(),
         bridge.listConversations(),
+        bridge.getSettings().catch(() => null),
       ]);
+      if (settings) {
+        const preferred = await migrateModelPreference(
+          availableModels,
+          settings.lastModelId,
+          (lastModelId) => bridge.updateSettings({ lastModelId }),
+        );
+        setPreferredModelId(preferred);
+      }
       setModels(availableModels);
       setModelFits(fits);
       setPrompts(availablePrompts);
@@ -131,8 +143,7 @@ export function ChatWorkspace() {
         setMessages(localMessagesFromConversation(detail.messages));
         setMaxOutputTokens(conversationMaxOutputTokens(detail.conversation.generationSettings));
         setActiveBranchSourceId(detail.conversation.sourceConversationId);
-        setSelectedModelId(detail.conversation.modelId);
-        writeLastModelId(detail.conversation.modelId);
+        setConversationModelId(detail.conversation.modelId);
         const restoredPrompt = detail.conversation.promptVersionId
           ? await compilePromptVersion(
               detail.conversation.promptVersionId,
@@ -146,16 +157,6 @@ export function ChatWorkspace() {
       }
       writeLastConversationId(null);
       setActiveBranchSourceId(null);
-      const activeModel = status.modelId && isEngineActive(status)
-        && availableModels.some((model) => model.id === status.modelId && model.verificationState === "ready")
-        ? status.modelId
-        : null;
-      const storedModel = readLastModelId();
-      const rememberedModel = storedModel
-        && availableModels.some((model) => model.id === storedModel && model.verificationState === "ready")
-        ? storedModel
-        : null;
-      setSelectedModelId(activeModel ?? rememberedModel);
       const prompt = rememberedPrompt(availablePrompts, readLastPromptId());
       if (prompt) setSelectedPrompt(await compilePromptBinding(prompt));
     } catch (caught) {
@@ -188,10 +189,26 @@ export function ChatWorkspace() {
   useEffect(() => {
     const previous = previousView.current;
     previousView.current = activeView;
-    if (activeView !== "chat" || previous !== "prompts") return;
-    void bridge.listPrompts()
-      .then(setPrompts)
-      .catch((caught) => setError(errorMessage(caught, "The prompt library could not be refreshed.")));
+    if (activeView !== "chat" || previous === "chat") return;
+    let cancelled = false;
+    void Promise.all([bridge.listModels(), bridge.listModelFitEstimates().catch(() => [])])
+      .then(([availableModels, fits]) => {
+        if (cancelled) return;
+        setModels(availableModels);
+        setModelFits(fits);
+      })
+      .catch((caught) => {
+        if (!cancelled) setError(errorMessage(caught, "The model library could not be refreshed."));
+      });
+    void bridge.getEngineStatus().then((status) => {
+      if (!cancelled) setRuntimeStatus((current) => current === runtimeStatus ? status : current);
+    }).catch(() => undefined);
+    if (previous === "prompts") {
+      void bridge.listPrompts()
+        .then(setPrompts)
+        .catch((caught) => setError(errorMessage(caught, "The prompt library could not be refreshed.")));
+    }
+    return () => { cancelled = true; };
   }, [activeView]);
 
   useEffect(() => {
@@ -199,13 +216,7 @@ export function ChatWorkspace() {
     const unlisteners: Array<() => void> = [];
     const keep = (unlisten: () => void) => disposed ? unlisten() : unlisteners.push(unlisten);
 
-    void bridge.onEngineStateChanged((status) => {
-      setRuntimeStatus(status);
-      if (status.modelId && ["starting", "loadingModel", "ready", "busy"].includes(status.lifecycle)) {
-        setSelectedModelId(status.modelId);
-        writeLastModelId(status.modelId);
-      }
-    }).then(keep);
+    void bridge.onEngineStateChanged(setRuntimeStatus).then(keep);
     void bridge.onChatToken((batch, sequence) => {
       const previous = tokenSequences.current.get(batch.jobId) ?? 0;
       if (sequence <= previous) return;
@@ -268,15 +279,21 @@ export function ChatWorkspace() {
     [modelFits],
   );
   const groups = useMemo(() => groupChatModels(models, modelFits), [modelFits, models]);
+  const runtimeActive = isEngineActive(runtimeStatus);
+  const selectedModelId = rememberedChatModelId(
+    models,
+    runtimeActive && !modelOperation && runtimeStatus?.lifecycle !== "stopping" ? runtimeStatus?.modelId ?? null : null,
+    preferredModelId,
+    conversationModelId,
+  );
   const selectedModel = models.find((model) => model.id === selectedModelId) ?? null;
   const selectedModelFit = selectedModelId ? fitsByModelId.get(selectedModelId) ?? null : null;
   const selectedModelBlocked = isModelFitBlocked(selectedModelFit);
   const activeConversation = conversations.find((conversation) => conversation.id === conversationId) ?? null;
-  const modelReady = isSelectedModelReady(selectedModelId, runtimeStatus);
+  const modelReady = !modelOperation && selectedModel?.verificationState === "ready"
+    && isSelectedModelReady(selectedModelId, runtimeStatus);
   const generating = activeJobId !== null;
   const runtimeAvailable = runtimeStatus?.lifecycle !== "notInstalled";
-  const selectedLoadBlocked = !runtimeAvailable || selectedModelBlocked;
-  const runtimeActive = isEngineActive(runtimeStatus);
   const chatMetrics = useMemo(
     () => calculateChatMetrics(
       messages,
@@ -311,13 +328,12 @@ export function ChatWorkspace() {
       setMessages(localMessagesFromConversation(detail.messages));
       setMaxOutputTokens(conversationMaxOutputTokens(detail.conversation.generationSettings));
       setActiveBranchSourceId(detail.conversation.sourceConversationId);
-      setSelectedModelId(detail.conversation.modelId);
+      setConversationModelId(detail.conversation.modelId);
       setSelectedPrompt(restoredPrompt);
       setInput("");
       setRenamingConversationId(null);
       autoScrollToBottom.current = true;
       writeLastConversationId(detail.conversation.id);
-      writeLastModelId(detail.conversation.modelId);
       writeLastPromptId(restoredPrompt?.versionId ?? null);
       setHistoryOpen(false);
     } catch (caught) {
@@ -364,6 +380,7 @@ export function ChatWorkspace() {
     try {
       await bridge.deleteConversation(summary.id);
       if (summary.id === conversationId) {
+        setConversationModelId(null);
         setConversationId(crypto.randomUUID());
         setMessages([]);
         setMaxOutputTokens(1024);
@@ -398,8 +415,12 @@ export function ChatWorkspace() {
     }
     setError(null);
     if (value === "none") {
-      setSelectedModelId(null);
-      writeLastModelId(null);
+      if (conversationModelId) {
+        if (!(await bridge.confirmModelConversationChange("no model selected"))) return;
+        await newConversation();
+      }
+      setPreferredModelId(null);
+      void persistLastModelId(null);
       if (runtimeStatus?.sessionId && isEngineActive(runtimeStatus)) await stopModel();
       return;
     }
@@ -410,13 +431,13 @@ export function ChatWorkspace() {
       setError(`${model.displayName} is currently over the conservative CPU memory budget. Free RAM or choose a smaller model.`);
       return;
     }
-    if (messages.length > 0 && selectedModelId !== model.id) {
+    if (conversationModelId && conversationModelId !== model.id) {
       const confirmed = await bridge.confirmModelConversationChange(model.displayName);
       if (!confirmed) return;
       await newConversation();
     }
-    setSelectedModelId(model.id);
-    writeLastModelId(model.id);
+    setPreferredModelId(model.id);
+    void persistLastModelId(model.id);
     await loadModel(model);
   }
 
@@ -523,6 +544,7 @@ export function ChatWorkspace() {
     const requestMessages = chatMessagesWithSystemPrompt(selectedPrompt?.content ?? null, history, content);
     autoScrollToBottom.current = true;
     setConversationId(targetConversationId);
+    setConversationModelId(selectedModelId);
     setMessages([...targetMessages, userMessage, assistantMessage]);
     setMaxOutputTokens(targetMaxOutputTokens);
     setInput("");
@@ -576,13 +598,12 @@ export function ChatWorkspace() {
     setMessages(branchedMessages);
     setMaxOutputTokens(branchMaxOutputTokens);
     setActiveBranchSourceId(detail.conversation.sourceConversationId);
-    setSelectedModelId(detail.conversation.modelId);
+    setConversationModelId(detail.conversation.modelId);
     setInput("");
     setRenamingConversationId(null);
     setHistoryOpen(false);
     autoScrollToBottom.current = true;
     writeLastConversationId(detail.conversation.id);
-    writeLastModelId(detail.conversation.modelId);
     writeLastPromptId(detail.conversation.promptVersionId);
     setConversations((current) => [
       conversationSummaryFromDetail(detail),
@@ -646,6 +667,7 @@ export function ChatWorkspace() {
 
   async function newConversation() {
     if (activeJobId) await cancelGeneration();
+    setConversationModelId(null);
     setConversationId(crypto.randomUUID());
     autoScrollToBottom.current = true;
     setMessages([]);
@@ -673,6 +695,21 @@ export function ChatWorkspace() {
   }
 
   const statusCopy = chatStatus(runtimeStatus, selectedModel);
+  const loadBlock = selectedModel?.verificationState !== "ready" ? "Model unavailable"
+    : !runtimeAvailable ? "Runtime required"
+    : selectedModelBlocked ? "Memory budget exceeded" : null;
+  const loadButton = selectedModel && !modelReady && !generating && (
+    <button
+      className="primary-button"
+      disabled={modelOperation !== null || !!loadBlock}
+      onClick={() => void loadModel(selectedModel)}
+      title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? "Load model"}
+      type="button"
+    >
+      {modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
+      {loadBlock ?? "Load model"}
+    </button>
+  );
   const composerPlaceholder = modelReady
     ? `Message ${selectedModel?.displayName ?? "local model"}`
     : modelOperation === "load"
@@ -799,9 +836,8 @@ export function ChatWorkspace() {
             : selectedModel
               ? `${selectedModel.displayName} is selected but not loaded.`
             : "Select an installed GGUF model and a system prompt. Messages stay on this device."}</p>
-        {selectedModel && !modelReady
-          ? <button className="primary-button" disabled={modelOperation !== null || selectedLoadBlocked} onClick={() => void loadModel(selectedModel)} title={!runtimeAvailable ? "Verified CPU runtime required" : selectedModelBlocked ? selectedModelFit?.reason : "Load model"} type="button">{modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />} {!runtimeAvailable ? "Runtime required" : selectedModelBlocked ? "Memory budget exceeded" : "Load model"}</button>
-          : !selectedModel && <button className="secondary-button" onClick={() => setActiveView("models")} type="button"><Download size={16} /> Find a model</button>}
+        {loadButton}
+        {!selectedModel && <button className="secondary-button" onClick={() => setActiveView("models")} type="button"><Download size={16} /> Find a model</button>}
       </div> : <div aria-live="polite" className={`message-viewport ${error ? "has-error" : ""}`} onScroll={handleMessageScroll} ref={messageViewport}>
         {messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>
           <div className="message-avatar">{message.role === "user" ? <User size={15} /> : <Bot size={15} />}</div>
@@ -894,7 +930,7 @@ export function ChatWorkspace() {
         />
         <div className="composer-actions">
           <button className="icon-button" disabled title="Attach image" type="button"><ImagePlus size={18} /></button>
-          {generating
+          {messages.length > 0 && loadButton ? loadButton : generating
             ? <button className="send-button stop" onClick={() => void cancelGeneration()} title="Stop generation" type="button"><Square size={15} /></button>
             : <button className="send-button" disabled={!modelReady || !input.trim()} onClick={() => void sendMessage()} title="Send message" type="button"><ArrowUp size={18} /></button>}
         </div>
@@ -969,20 +1005,12 @@ function modelFitTitle(estimate: ModelFitEstimate): string {
   ].join(" | ");
 }
 
-function readLastModelId(): string | null {
+async function persistLastModelId(modelId: string | null): Promise<void> {
   try {
-    return window.localStorage.getItem(LAST_MODEL_KEY);
+    await bridge.updateSettings({ lastModelId: modelId });
+    clearLegacyModelPreference();
   } catch {
-    return null;
-  }
-}
-
-function writeLastModelId(modelId: string | null) {
-  try {
-    if (modelId) window.localStorage.setItem(LAST_MODEL_KEY, modelId);
-    else window.localStorage.removeItem(LAST_MODEL_KEY);
-  } catch {
-    // A blocked renderer storage preference must not block local inference.
+    // Preference persistence must not block local inference.
   }
 }
 

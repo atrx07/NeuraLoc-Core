@@ -61,6 +61,50 @@ export function isModelFitBlocked(estimate: ModelFitEstimate | null | undefined)
   return estimate?.fit === "not_recommended";
 }
 
+export function rememberedChatModelId(
+  models: ModelRecord[],
+  activeModelId: string | null,
+  storedModelId: string | null,
+  conversationModelId: string | null = null,
+): string | null {
+  // Keep an unavailable historical binding visible until the user starts a new chat.
+  if (conversationModelId) return conversationModelId;
+  for (const id of [activeModelId, storedModelId]) {
+    if (id && models.some((model) => model.id === id && model.verificationState === "ready")) return id;
+  }
+  return null;
+}
+
+const legacyKey = "neuraloc.lastModelId";
+
+export function clearLegacyModelPreference() {
+  try {
+    window.localStorage.removeItem(legacyKey);
+  } catch {
+    // Renderer storage may be unavailable.
+  }
+}
+
+export async function migrateModelPreference(
+  models: ModelRecord[],
+  storedId: string | null,
+  save: (id: string) => Promise<unknown>,
+): Promise<string | null> {
+  let preferred = storedId;
+  try {
+    const legacy = window.localStorage.getItem(legacyKey);
+    if (legacy === null) return preferred;
+    if (preferred === null) {
+      preferred = rememberedChatModelId(models, null, legacy);
+      if (preferred) await save(preferred);
+    }
+    clearLegacyModelPreference();
+  } catch {
+    // A failed write leaves the old key available for a later migration.
+  }
+  return preferred;
+}
+
 export function isEngineActive(status: EngineRuntimeStatus | null): boolean {
   return status !== null && activeLifecycles.has(status.lifecycle);
 }

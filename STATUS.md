@@ -1,6 +1,6 @@
 # NeuraLoc-Core Status
 
-Status date: 2026-07-18
+Status date: 2026-12-22
 
 Project root: `C:\Users\atrx07\atrx\NeuraLoc-Core`
 
@@ -26,7 +26,7 @@ This checkpoint has durable local chat with independent branches, exact rolling 
 - Functional Settings view for theme, performance profile, model retention, idle timeout, internet access, web search, and local API state.
 - Functional Model Manager with native GGUF file import, recursive folder scanning, cancellation/progress, search, metadata/status rows, reverify, metadata-only removal, llama.cpp package controls, per-model load/stop controls, runtime health, lifecycle state, and retained-log inspection.
 - Functional Prompt Library with native Markdown/text import, search, pinned-first summaries, exact source inspection, local creation, immutable version editing, duplicate provenance, pin/unpin, original/normalized export, and soft deletion.
-- Functional Chat model selector backed by the persisted model library, grouped recommended/tight/not-recommended/unavailable choices, conservative live CPU RAM estimates, explicit confidence/component explanations, last-used renderer preference, runtime reuse/load/switch/unload controls, visible lifecycle state, and a composer gate tied to the selected ready session. Fit probing is advisory and cannot prevent Chat from opening; a known over-budget estimate disables that model choice.
+- Functional Chat model selector backed by the persisted model library, grouped recommended/tight/not-recommended/unavailable choices, conservative live CPU RAM estimates, explicit confidence/component explanations, a Rust-backed last selection for new chats, runtime reuse/load/switch/unload controls, visible lifecycle state, and a composer gate tied to the selected ready session. Fit probing is advisory and cannot prevent Chat from opening; a known over-budget estimate disables that model choice.
 - Chat messages with Rust-owned streaming token batches, stop generation, terminal/error states, exact context telemetry, and usage footers. Native generation transactionally persists the user message, assistant draft, and rolling-window report before inference, then finalizes the exact streamed response, usage, token count, and terminal reason. The compact status strip reports admitted input/capacity and live kept/omitted history totals; per-message footers retain the omission decision. The history rail searches summary metadata, loads one conversation body on demand, restores model/prompt bindings and the last opened conversation, exposes inline rename/pin/export/delete actions, identifies branches, and becomes an overlay drawer at the 900px breakpoint. Message footers branch through a selected turn or retry an assistant response in a fresh branch while preserving the original. Interrupted drafts render explicitly instead of disappearing. Export reads SQLite through Rust and returns at most 16 MiB of Markdown with structured model, prompt, context, and generation-setting provenance. The 900 x 620 minimum window keeps the composer visible while the independent navigation and message regions scroll.
 - Catalog and Downloads tabs remain visibly disabled until the verified catalog checkpoint.
 - Browser-only demo bridge for UI development when Tauri IPC is unavailable. Demo settings persist only for the current page session, hardware values are representative, read-only sample prompt/conversation records exercise library/history/restoration layouts, and native mutations are unavailable.
@@ -355,8 +355,8 @@ npm.cmd run tauri -- build --debug --no-bundle
 
 Current automated tests:
 
-- Frontend: 6 Vitest files, 22 tests for adaptive byte formatting, model metadata, fit-aware selector grouping/labels/readiness, exact/approximate context metrics, rolling kept/omitted reporting, stale-report rejection during preflight, immutable prompt/conversation restoration, persisted state mapping/order, inference-history filtering, first/later-turn retry planning, restored output-token bounds, and system-message ordering.
-- Rust: 54 passing default tests plus two ignored opt-in integration tests. Coverage includes CPU model-fit estimates and confidence fallbacks, newest-complete-turn rolling admission, mandatory-message preservation, invalid role-order rejection, persisted exact context reports, migration 7, transactional conversation behavior, and the existing prompt, chat, hardware, database, GGUF, model, process, and package suites.
+- Frontend: 6 Vitest files, 27 tests covering model preference migration and selection precedence, adaptive byte formatting, model metadata, fit-aware selector grouping/labels/readiness, exact/approximate context metrics, rolling kept/omitted reporting, stale-report rejection during preflight, immutable prompt/conversation restoration, persisted state mapping/order, inference-history filtering, first/later-turn retry planning, restored output-token bounds, and system-message ordering.
+- Rust: 56 passing default tests plus two ignored opt-in integration tests. Coverage includes legacy settings, JSON patch omission and clearing, SQLite preference persistence across reopens, invalid model IDs, CPU model-fit estimates and confidence fallbacks, newest-complete-turn rolling admission, mandatory-message preservation, invalid role-order rejection, persisted exact context reports, migration 7, transactional conversation behavior, and the existing prompt, chat, hardware, database, GGUF, model, process, and package suites.
 - Opt-in package integration: the ignored test downloads the pinned official archive, completes install, runs the real `llama-server.exe --version --help` probe and observes build `9986`, verifies the exact files, and uninstalls in a temporary application-data directory; it passed on 2026-07-13.
 - Opt-in real-model integration: an environment-selected `llama-server.exe` and tensor-bearing GGUF are loaded with the same adapter, health-checked, exact-token-counted, required to return a known visible answer with thinking disabled, usage-checked, cancellation-checked, stopped, and checked for zero owned child processes. It passed with Qwen3 4B Q4_K_M and `b9986` on 2026-07-15.
 - Manual desktop acceptance: on 2026-07-15 the user confirmed that conversation branching and retry work with the local model, history survives application restart, and prompt import works end to end.
@@ -372,7 +372,7 @@ The verified unpackaged Windows debug executable is:
 C:\Users\atrx07\atrx\NeuraLoc-Core\src-tauri\target\debug\neuraloc-core.exe
 ```
 
-Checkpoint size: 30,952,448 bytes, rebuilt on 2026-07-15 after live CPU model-fit estimation and selector grouping. This is a debug executable, not a signed installer or release artifact. `src-tauri/target` is ignored by Git and can be regenerated.
+Checkpoint size: 30,949,888 bytes, rebuilt on 2026-12-22 with model preference persistence. The debug window responded and closed with exit code 0. This is a debug executable, not a signed installer or release artifact. `src-tauri/target` is ignored by Git and can be regenerated.
 
 ## Known Warnings and Limitations
 
@@ -400,7 +400,7 @@ Checkpoint size: 30,952,448 bytes, rebuilt on 2026-07-15 after live CPU model-fi
 - Full SHA-256 verification/catalog matching, startup-wide missing-file reconciliation, automatic relocation discovery, and deliberate delete-file workflows for imported models.
 - Advanced GGUF compatibility normalization, RAM/VRAM estimates, projector pairing, hostile-format corpus coverage, and installed-engine validation.
 - A redistributable tensor-bearing GGUF fixture for normal CI, graceful protocol-level request draining, conservative OOM fallback, and crash recovery. The environment-selected real-model load/count/stream/cancel/stop test is opt-in and passed locally.
-- Multi-backend model selector recommendations, projector/backend incompatibility explanations, measured load estimates, and Rust-persisted last-model preference. Live CPU fit groups, component/confidence explanations, over-budget disabling, library-backed selection, and runtime control are implemented.
+- Multi-backend model selector recommendations, projector/backend incompatibility explanations, and measured load estimates. Live CPU fit groups, component/confidence explanations, over-budget disabling, library-backed selection, and runtime control are implemented.
 - Multi-layer prompt composition for tool policy, project instructions, memory, and the compiled-layer inspector. Markdown/text system-prompt import, versioning, editing, search, selector binding, and durable restoration are implemented.
 - Model-template options, Markdown rendering, reasoning presentation, and engine crash recovery. Exact rolling context budgeting, durable branched storage/history/restoration, startup interruption recovery, streaming, stop/retry, and live context visibility are implemented.
 - Incremental draft checkpoints during very long generations and pagination beyond the first 50 history summaries. Migration-backed branch/retry controls and repository-backed search/list/open/rename/pin/export/delete/final partial-response behavior are implemented.

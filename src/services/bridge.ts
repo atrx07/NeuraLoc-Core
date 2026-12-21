@@ -44,6 +44,7 @@ const defaultSettings: AppSettings = {
   apiEnabled: false,
   apiPort: 11434,
   lanAccess: false,
+  lastModelId: null,
 };
 
 let demoSettings = { ...defaultSettings };

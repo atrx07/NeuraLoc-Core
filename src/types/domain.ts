@@ -59,6 +59,7 @@ export interface AppSettings {
   apiEnabled: boolean;
   apiPort: number;
   lanAccess: boolean;
+  lastModelId: string | null;
 }
 
 export interface AppSnapshot {

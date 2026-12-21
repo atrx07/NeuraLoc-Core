@@ -61,7 +61,7 @@ The current prototype runs GGUF models locally through the verified llama.cpp CP
 3. In the runtime section, install or import the pinned `llama.cpp CPU runtime`, then click `Verify` until it reports `Ready`. Online installation requires Internet access to be enabled in Settings; offline package import is supported when you already have the approved archive.
 4. Click `Import GGUF` and choose a model file, or use `Scan folder` for a directory containing GGUF files.
 5. Wait for the model row to show `Ready`. If the model is listed as missing or invalid, use `Verify` after confirming that the file still exists and is a regular `.gguf` file.
-6. Open `Chat` and review the model's live CPU fit label and estimated RAM. Ready models are grouped as `Recommended`, `Tight or unconfirmed`, or disabled `Not recommended`; hover the compact fit readout for weights, KV cache, runtime overhead, current free RAM, safety reserve, context, and confidence. Choose a permitted model and wait for `Ready on CPU`. Selecting it loads the owned local runtime.
+6. Open `Chat` and review the model's live CPU fit label and estimated RAM. Ready models are grouped as `Recommended`, `Tight or unconfirmed`, or disabled `Not recommended`; hover the compact fit readout for weights, KV cache, runtime overhead, current free RAM, safety reserve, context, and confidence. Choose a permitted model and wait for `Ready on CPU`. Selecting it loads the owned local runtime. For an already selected model, click `Load model`.
 7. Optional prompt test: open `Prompt Library`, import a UTF-8 `.md`/`.txt` document or create one locally, then return to Chat and choose its immutable version from the `System prompt` selector. Changing this selector after messages exist requires confirmation and starts a new conversation.
 8. Send a small first prompt such as:
 
@@ -70,12 +70,13 @@ The current prototype runs GGUF models locally through the verified llama.cpp CP
    ```
 
 9. Read the response. The usage line appears at the bottom of the assistant message and reports output tokens, prompt tokens, and measured speed. The compact strip above the composer shows exact admitted input usage, context capacity, how many history messages were kept or omitted, selected prompt version, output progress, generation state, speed, and the active CPU/backend route.
-10. Use the conversation rail to rename or pin the saved chat, export its bounded Markdown transcript with the download icon, start another conversation, then reopen the first one. Restarting the app restores the last opened durable conversation and its exact model/prompt bindings.
+10. Use the conversation rail to rename or pin the saved chat, export its bounded Markdown transcript with the download icon, start another conversation, then reopen the first one. Restarting the app restores the last opened durable conversation and its exact model/prompt bindings. Use `Load model` beside the composer to resume after a restart.
 11. To test branching, use a message's `Branch from here` icon. Chat should open a new history entry labeled `Branch`, preserve the selected prefix and settings, and leave the original conversation unchanged.
 12. To test retry, use the assistant message's `Retry in new branch` icon while its model is loaded. Chat should branch immediately before that user turn, resend it, and stream a fresh answer into the new branch. Reopen the original from history to verify its response is unchanged.
 13. To test rolling context, use a smaller loaded context such as 4096, reserve part of it with the maximum-output setting, and continue a conversation until the status strip reports omitted history. The newest complete turns should remain admitted, the response should complete, and reopening or exporting the conversation should still contain the full durable transcript.
 14. To test cancellation, send a longer prompt and press the square `Stop generation` button while the model is responding. The partial turn should end as stopped and remain identifiable in local history.
-15. When finished, use the square button in the Chat header to unload the model. The runtime remains owned by NeuraLoc-Core and is stopped without killing unrelated processes.
+15. Use the square button in the Chat header to unload the model. Start a new conversation and restart the app. The model you last chose in Chat should be selected and unloaded. Opening saved conversations leaves this preference unchanged.
+16. Choose `No model selected` in a new chat and restart again. The selector should stay empty. Reopen your saved conversation to verify its original model is still listed.
 
 The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.cpp `b9986` Windows x64 CPU build. On a CPU-only route, high CPU utilization during generation is expected. The first response can also take longer while the model is loading into memory.
 
