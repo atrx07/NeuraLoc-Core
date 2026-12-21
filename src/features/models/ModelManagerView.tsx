@@ -295,6 +295,7 @@ export function ModelManagerView() {
         setError(errorMessage(caught, "The model could not be loaded into llama.cpp."));
       }
     } finally {
+      void loadModels(false);
       setWorkingModelId(null);
       setEngineOperation(null);
     }

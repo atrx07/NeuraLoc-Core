@@ -110,11 +110,22 @@ pub struct ModelRecord {
     pub verification_error: Option<String>,
     pub gguf_metadata: Option<GgufMetadata>,
     pub chat_role: ChatRole,
+    pub last_cpu_load_ms: Option<u64>,
     pub modified_at_unix_ms: i64,
     pub imported_at: String,
     pub last_verified_at: Option<String>,
     #[serde(skip_serializing)]
     pub(crate) file_identity: Option<String>,
+}
+
+impl ModelRecord {
+    pub fn cpu_context_size(&self) -> u32 {
+        self.gguf_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.context_length)
+            .unwrap_or(4_096)
+            .clamp(256, 4_096) as u32
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

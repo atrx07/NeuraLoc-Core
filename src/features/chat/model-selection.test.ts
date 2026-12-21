@@ -14,6 +14,7 @@ import {
 function model(id: string, state: ModelRecord["verificationState"]): ModelRecord {
   return {
     chatRole: "unconfirmed",
+    lastCpuLoadMs: null,
     id,
     kind: "llm",
     displayName: id === "ready" ? "Qwen3 4B" : "Missing model",
@@ -73,6 +74,13 @@ it("groups runnable models and formats selector details", () => {
   expect(groups.unavailable.map((entry) => entry.id)).toEqual(["missing"]);
   expect(chatModelLabel(groups.recommended[0], estimate("ready", "good"))).toContain("Q4_K_M");
   expect(chatModelLabel(groups.recommended[0], estimate("ready", "good"))).toContain("4.2 GB RAM");
+});
+
+it("only shows a load time after a matching measurement", () => {
+  const base = model("ready", "ready");
+  expect(chatModelLabel(base)).not.toContain("Last CPU load");
+  expect(chatModelLabel({ ...base, lastCpuLoadMs: 820 })).toContain("Last CPU load 820 ms");
+  expect(chatModelLabel({ ...base, lastCpuLoadMs: 2340 })).toContain("Last CPU load 2.3 s");
 });
 
 it("separates tight and over-budget models", () => {

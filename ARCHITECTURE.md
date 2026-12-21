@@ -144,6 +144,8 @@ Model-fit calculation is likewise a Rust policy decision, not renderer arithmeti
 
 The GGUF reader retains `general.type` alongside architecture. Rust derives `chatRole` on inspection and database reads and checks the role again after re-verification at engine start. Projector and adapter files stay indexed but cannot start a chat session. Runtime status exposes `packageState` separately from process lifecycle so a retained terminal session cannot hide a package removal.
 
+The runtime uses a monotonic timer from model re-verification through verified readiness. For default CPU threads and context, a successful matching session writes a single `cpuLoad` sample into the model's `compatibility_json`. The update checks file identity, size and modification time against the indexed row. Re-verification invalidates changed or unavailable files. Reads filter by pinned CPU package ID and context. Timing failures do not fail an otherwise successful load. The separate benchmark table remains unused.
+
 ## SQLite schema
 
 SQLite runs in WAL mode with foreign keys enabled and a busy timeout. Large files stay outside the database.

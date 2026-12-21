@@ -1,6 +1,6 @@
 import type { EngineRuntimeStatus, ModelFitEstimate, ModelRecord } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
-import { modelAdvisory, modelBlock } from "../models/model-format";
+import { lastLoadLabel, modelAdvisory, modelBlock } from "../models/model-format";
 
 const activeLifecycles = new Set([
   "starting",
@@ -41,6 +41,7 @@ export function groupChatModels(models: ModelRecord[], estimates: ModelFitEstima
 export function chatModelLabel(model: ModelRecord, estimate?: ModelFitEstimate): string {
   const details = [
     modelAdvisory(model),
+    lastLoadLabel(model.lastCpuLoadMs),
     model.ggufMetadata?.quantization,
     formatBytes(model.sizeBytes),
     estimate && `${fitLabel(estimate.fit)} / ${formatBytes(estimate.estimatedRamBytes)} RAM`,

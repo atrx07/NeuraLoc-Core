@@ -34,6 +34,11 @@ export function formatParameterCount(value: number | null | undefined): string |
   return `${value.toLocaleString()} params`;
 }
 
+export function lastLoadLabel(ms: number | null): string | null {
+  if (ms === null || !Number.isFinite(ms) || ms <= 0) return null;
+  return `Last CPU load ${ms < 1000 ? `${ms} ms` : `${trimDecimal(ms / 1000)} s`}`;
+}
+
 export function formatContextLength(value: number | null | undefined): string | null {
   if (!value) return null;
   if (value >= 1024) return `${trimDecimal(value / 1024)}K context`;
@@ -48,6 +53,7 @@ export function modelMetadataLabels(model: ModelRecord): string[] {
     formatParameterCount(metadata?.parameterCount),
     formatContextLength(metadata?.contextLength),
     metadata?.layerCount ? `${metadata.layerCount} layers` : null,
+    lastLoadLabel(model.lastCpuLoadMs),
   ].filter((value): value is string => Boolean(value));
 }
 

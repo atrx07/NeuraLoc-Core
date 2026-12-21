@@ -164,6 +164,7 @@ p { color: var(--muted); line-height: 1.55; }
 .chat-runtime-state.crashed > span, .chat-runtime-state.error > span { background: var(--danger); }
 .chat-runtime-state small { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-stage { min-height: 0; position: relative; display: grid; overflow: hidden; }
+.chat-load-time { color: var(--muted); font-size: 11px; }
 .chat-error { position: absolute; z-index: 2; top: 0; right: 0; left: 0; }
 .chat-empty { align-self: center; justify-self: center; width: min(460px, calc(100% - 32px)); text-align: center; }
 .brand-orbit { width: 52px; height: 52px; margin: 0 auto 16px; display: grid; place-items: center; border: 1px solid rgba(56,182,165,.28); border-radius: 50%; color: var(--accent-strong); background: var(--accent-soft); }

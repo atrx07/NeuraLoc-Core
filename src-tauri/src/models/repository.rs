@@ -3,6 +3,7 @@ use std::{path::Path, sync::Arc};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
+    engine_packages::LLAMA_CPP_CPU_PACKAGE_ID,
     errors::{AppError, AppResult},
     storage::Database,
 };
@@ -12,7 +13,9 @@ use super::types::{ChatRole, GgufMetadata, ModelRecord, VerificationState};
 const MODEL_COLUMNS: &str = "
     id, kind, display_name, family, format, path, size_bytes, sha256,
     verification_state, verification_error, gguf_metadata_json,
-    modified_at_unix_ms, imported_at, last_verified_at, file_identity
+    modified_at_unix_ms, imported_at, last_verified_at, file_identity,
+    CASE WHEN json_valid(compatibility_json)
+         THEN CAST(json_extract(compatibility_json, '$.cpuLoad') AS TEXT) END
 ";
 
 pub struct ModelRepository {
@@ -122,7 +125,13 @@ impl ModelRepository {
                gguf_metadata_json = ?8,
                modified_at_unix_ms = ?9,
                last_verified_at = ?10,
-               file_identity = ?11
+               file_identity = ?11,
+               compatibility_json = CASE
+                 WHEN NOT json_valid(compatibility_json) THEN '{}'
+                 WHEN ?6 <> 'ready' OR size_bytes <> ?5 OR modified_at_unix_ms <> ?9
+                      OR file_identity IS NOT ?11
+                 THEN json_remove(compatibility_json, '$.cpuLoad')
+                 ELSE compatibility_json END
              WHERE id = ?1",
             params![
                 model.id,
@@ -144,6 +153,26 @@ impl ModelRepository {
         Ok(())
     }
 
+    pub fn record_cpu_load(&self, model: &ModelRecord, elapsed_ms: u64) -> AppResult<()> {
+        // A concurrent reimport may have replaced the file while the engine started.
+        self.database.connection().execute(
+            "UPDATE models SET compatibility_json = json_set(compatibility_json, '$.cpuLoad',
+               json_object('packageId', ?1, 'contextSize', ?2, 'elapsedMs', ?3))
+             WHERE id = ?4 AND verification_state = 'ready' AND size_bytes = ?5
+               AND modified_at_unix_ms = ?6 AND file_identity IS ?7",
+            params![
+                LLAMA_CPP_CPU_PACKAGE_ID,
+                model.cpu_context_size(),
+                elapsed_ms,
+                model.id,
+                model.size_bytes,
+                model.modified_at_unix_ms,
+                model.file_identity,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_record(&self, model_id: &str) -> AppResult<bool> {
         let connection = self.database.connection();
         Ok(connection.execute("DELETE FROM models WHERE id = ?1", [model_id])? > 0)
@@ -151,6 +180,7 @@ impl ModelRepository {
 }
 
 struct StoredModel {
+    cpu_load: Option<String>,
     id: String,
     kind: String,
     display_name: String,
@@ -186,6 +216,7 @@ impl StoredModel {
             imported_at: row.get(12)?,
             last_verified_at: row.get(13)?,
             file_identity: row.get(14)?,
+            cpu_load: row.get(15)?,
         })
     }
 }
@@ -210,7 +241,8 @@ impl TryFrom<StoredModel> for ModelRecord {
         })?;
         let size_bytes = u64::try_from(value.size_bytes)
             .map_err(|_| AppError::Operation(format!("model {} has an invalid size", value.id)))?;
-        Ok(ModelRecord {
+        let mut model = ModelRecord {
+            last_cpu_load_ms: None,
             id: value.id,
             kind: value.kind,
             display_name: value.display_name,
@@ -229,6 +261,27 @@ impl TryFrom<StoredModel> for ModelRecord {
             imported_at: value.imported_at,
             last_verified_at: value.last_verified_at,
             file_identity: value.file_identity,
-        })
+        };
+        if let Some(sample) = value
+            .cpu_load
+            .and_then(|json| serde_json::from_str::<CpuLoad>(&json).ok())
+        {
+            if model.verification_state == VerificationState::Ready
+                && sample.package_id == LLAMA_CPP_CPU_PACKAGE_ID
+                && sample.context_size == model.cpu_context_size()
+                && sample.elapsed_ms > 0
+            {
+                model.last_cpu_load_ms = Some(sample.elapsed_ms);
+            }
+        }
+        Ok(model)
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CpuLoad {
+    package_id: String,
+    context_size: u32,
+    elapsed_ms: u64,
 }

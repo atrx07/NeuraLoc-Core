@@ -548,6 +548,7 @@ function demoEnginePackageStatus(): EnginePackageStatus {
 function demoModelRecord(): ModelRecord {
   return {
     chatRole: "unconfirmed",
+    lastCpuLoadMs: null,
     id: "demo-model-1",
     kind: "llm",
     displayName: "Qwen3 4B",

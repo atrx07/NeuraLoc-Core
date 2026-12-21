@@ -49,6 +49,10 @@ impl ModelService {
         self.repository.list()
     }
 
+    pub fn record_cpu_load(&self, model: &ModelRecord, elapsed_ms: u64) -> AppResult<()> {
+        self.repository.record_cpu_load(model, elapsed_ms)
+    }
+
     pub fn list_fit_estimates(
         &self,
         hardware: &HardwareSnapshot,
@@ -83,6 +87,7 @@ impl ModelService {
             verification_error: None,
             gguf_metadata: None,
             chat_role: ChatRole::Unconfirmed,
+            last_cpu_load_ms: None,
             modified_at_unix_ms: granted.modified_at_unix_ms,
             imported_at: now.clone(),
             last_verified_at: None,
@@ -109,6 +114,7 @@ impl ModelService {
         let now = Utc::now().to_rfc3339();
         if !Path::new(&model.path).exists() {
             model.verification_state = VerificationState::Missing;
+            model.last_cpu_load_ms = None;
             model.verification_error =
                 Some("The indexed file no longer exists at this path.".into());
             model.last_verified_at = Some(now);
@@ -123,6 +129,7 @@ impl ModelService {
                 model.verification_error = Some(error.to_string());
                 model.gguf_metadata = None;
                 model.chat_role = ChatRole::Unconfirmed;
+                model.last_cpu_load_ms = None;
                 model.last_verified_at = Some(now);
             }
         }
@@ -290,6 +297,12 @@ impl ModelService {
 }
 
 fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verified_at: String) {
+    if model.size_bytes != granted.size_bytes
+        || model.modified_at_unix_ms != granted.modified_at_unix_ms
+        || model.file_identity != granted.file_identity
+    {
+        model.last_cpu_load_ms = None;
+    }
     model.path = granted.canonical_path.to_string_lossy().into_owned();
     model.size_bytes = granted.size_bytes;
     model.modified_at_unix_ms = granted.modified_at_unix_ms;
@@ -314,6 +327,7 @@ fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verifie
             model.family = None;
             model.gguf_metadata = None;
             model.chat_role = ChatRole::Unconfirmed;
+            model.last_cpu_load_ms = None;
             model.verification_state = VerificationState::Invalid;
             model.verification_error = Some(error.to_string());
         }
@@ -391,6 +405,57 @@ mod tests {
             assert_eq!(stored.chat_role, role);
             assert_eq!(stored.chat_role.load_block().is_some(), blocked);
         }
+    }
+
+    #[test]
+    fn ignores_load_samples_from_another_build_or_context() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("load.gguf");
+        write_test_gguf(&path);
+        let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
+        let service = ModelService::new(Arc::clone(&database));
+        let model = service.import_model(path.to_str().unwrap()).unwrap().model;
+        for (package, context) in [
+            ("other", model.cpu_context_size()),
+            (crate::engine_packages::LLAMA_CPP_CPU_PACKAGE_ID, 512),
+        ] {
+            let sample = serde_json::json!({
+                "cpuLoad": {"packageId": package, "contextSize": context, "elapsedMs": 500}
+            });
+            database
+                .connection()
+                .execute(
+                    "UPDATE models SET compatibility_json = ?1 WHERE id = ?2",
+                    rusqlite::params![sample.to_string(), model.id],
+                )
+                .unwrap();
+            assert_eq!(service.list().unwrap()[0].last_cpu_load_ms, None);
+        }
+    }
+
+    #[test]
+    fn remembers_only_matching_cpu_loads_and_ignores_late_writes() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("load.gguf");
+        write_test_gguf(&path);
+        let service = new_service(&directory);
+        let model = service.import_model(path.to_str().unwrap()).unwrap().model;
+        assert_eq!(model.last_cpu_load_ms, None);
+        service.record_cpu_load(&model, 1250).unwrap();
+        drop(service);
+        let service = new_service(&directory);
+        assert_eq!(
+            service.reverify(&model.id).unwrap().last_cpu_load_ms,
+            Some(1250)
+        );
+        service.record_cpu_load(&model, 900).unwrap();
+        assert_eq!(service.list().unwrap()[0].last_cpu_load_ms, Some(900));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.push(0);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(service.reverify(&model.id).unwrap().last_cpu_load_ms, None);
+        service.record_cpu_load(&model, 999).unwrap();
+        assert_eq!(service.list().unwrap()[0].last_cpu_load_ms, None);
     }
 
     #[test]

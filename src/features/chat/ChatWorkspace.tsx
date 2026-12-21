@@ -63,7 +63,7 @@ import {
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
 import { formatBytes } from "../../utils/format";
-import { modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
+import { lastLoadLabel, modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
 
 const LAST_PROMPT_KEY = "neuraloc.lastPromptVersionId";
 const LAST_CONVERSATION_KEY = "neuraloc.lastConversationId";
@@ -498,6 +498,7 @@ export function ChatWorkspace() {
       }
       setError(errorMessage(caught, `${model.displayName} could not be loaded.`));
     } finally {
+      void bridge.listModels().then(setModels).catch(() => undefined);
       setModelOperation(null);
     }
   }
@@ -698,6 +699,7 @@ export function ChatWorkspace() {
   }
 
   const selectionIssue = selectedModel ? modelBlock(selectedModel) : selectedModelId ? "File missing" : null;
+  const lastLoad = lastLoadLabel(selectedModel?.lastCpuLoadMs ?? null);
   const statusCopy = selectionIssue ?? runtimeIssue ?? chatStatus(runtimeStatus, selectedModel);
   const loadBlock = selectionIssue ?? runtimeIssue ?? (selectedModelBlocked ? "Memory budget exceeded" : null);
   const loadButton = selectedModel && !modelReady && !generating && (
@@ -705,7 +707,7 @@ export function ChatWorkspace() {
       className="primary-button"
       disabled={modelOperation !== null || !!loadBlock}
       onClick={() => void loadModel(selectedModel)}
-      title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? "Load model"}
+      title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? lastLoad ?? "Load model"}
       type="button"
     >
       {modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
@@ -812,9 +814,9 @@ export function ChatWorkspace() {
           <MemoryStick size={14} />
           <span><strong>{fitLabel(selectedModelFit.fit)}</strong><small>{formatBytes(selectedModelFit.estimatedRamBytes)} RAM</small></span>
         </div>}
-        <div className={`chat-runtime-state ${runtimeStatus?.lifecycle ?? "installed"}`}>
+        <div className={`chat-runtime-state ${runtimeStatus?.lifecycle ?? "installed"}`} title={lastLoad ?? statusCopy}>
           {modelOperation === "load" || loading ? <LoaderCircle className="spin" size={14} /> : <span />}
-          <small>{statusCopy}</small>
+          <small>{modelOperation === "load" && lastLoad ? lastLoad : statusCopy}</small>
         </div>
         {activeJobId
           ? <button className="icon-button danger-action" onClick={() => void cancelGeneration()} title="Stop generation" type="button"><Square size={15} /></button>
@@ -841,6 +843,7 @@ export function ChatWorkspace() {
               ? modelAdvisory(selectedModel) ?? `${selectedModel.displayName} is selected but not loaded.`
             : "Select an installed GGUF model and a system prompt. Messages stay on this device."}</p>
         {loadButton}
+        {lastLoad && !loadBlock && <small className="chat-load-time">{lastLoad}</small>}
         {!selectedModel && <button className="secondary-button" onClick={() => setActiveView("models")} type="button"><Download size={16} /> Find a model</button>}
       </div> : <div aria-live="polite" className={`message-viewport ${error ? "has-error" : ""}`} onScroll={handleMessageScroll} ref={messageViewport}>
         {messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>

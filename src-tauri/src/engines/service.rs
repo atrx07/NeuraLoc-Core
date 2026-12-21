@@ -1,10 +1,10 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::{
-    engine_packages::{EnginePackageService, EnginePackageState},
+    engine_packages::{EnginePackageService, EnginePackageState, LLAMA_CPP_CPU_PACKAGE_ID},
     errors::{AppError, AppResult},
     models::{ModelService, VerificationState},
     processes::{EngineLifecycle, ProcessManager},
@@ -17,8 +17,6 @@ use super::{
         TokenSink, Usage,
     },
 };
-
-pub const LLAMA_CPP_CPU_PACKAGE_ID: &str = "llama.cpp-b9986-windows-x86_64-cpu";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -111,6 +109,7 @@ impl EngineRuntimeService {
             return Err(AppError::Engine("the model ID is invalid".into()));
         }
 
+        let started = Instant::now();
         let models = Arc::clone(&self.models);
         let model_id = request.model_id.clone();
         let model = tokio::task::spawn_blocking(move || models.reverify(&model_id))
@@ -146,14 +145,9 @@ impl EngineRuntimeService {
             })
             .await?;
 
-        let context_size = request.context_size.unwrap_or_else(|| {
-            model
-                .gguf_metadata
-                .as_ref()
-                .and_then(|metadata| metadata.context_length)
-                .unwrap_or(4_096)
-                .clamp(256, 4_096) as u32
-        });
+        let context_size = request
+            .context_size
+            .unwrap_or_else(|| model.cpu_context_size());
         let mut options = BTreeMap::from([("context_size".into(), context_size.to_string())]);
         if let Some(threads) = request.threads {
             options.insert("threads".into(), threads.to_string());
@@ -163,14 +157,27 @@ impl EngineRuntimeService {
             name: model.display_name.clone(),
             path: model.path.clone(),
         });
-        self.adapter
+        let handle = self
+            .adapter
             .start(EngineStartRequest {
-                model_path: model.path.into(),
+                model_path: model.path.clone().into(),
                 device_id: "cpu".into(),
                 options,
             })
             .await?;
-        self.status().await
+        let status = self.status().await?;
+        if status.lifecycle == EngineLifecycle::Ready
+            && status.session_id.as_ref() == Some(&handle.session_id)
+            && status.model_id.as_ref() == Some(&model.id)
+            && status.context_size == Some(model.cpu_context_size())
+            && request.threads.is_none()
+        {
+            let elapsed_ms = started.elapsed().as_millis().max(1) as u64;
+            if let Err(error) = self.models.record_cpu_load(&model, elapsed_ms) {
+                tracing::warn!(%error, "could not save model load timing");
+            }
+        }
+        Ok(status)
     }
 
     pub async fn stop(&self, session_id: &str) -> AppResult<EngineRuntimeStatus> {

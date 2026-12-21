@@ -96,6 +96,7 @@ export interface GgufMetadata {
 }
 
 export interface ModelRecord {
+  lastCpuLoadMs: number | null;
   chatRole: "unconfirmed" | "projector" | "adapter" | "vision";
   id: string;
   kind: string;

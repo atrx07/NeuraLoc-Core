@@ -5,8 +5,6 @@ use crate::{
 
 use super::types::{FitConfidence, ModelFitEstimate, ModelRecord};
 
-const DEFAULT_CONTEXT_SIZE: u32 = 4_096;
-const MIN_CONTEXT_SIZE: u64 = 256;
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 const MIN_RAM_RESERVE_BYTES: u64 = 2 * GIB;
@@ -17,10 +15,7 @@ pub(crate) fn estimate_cpu_fit(
     hardware: &HardwareSnapshot,
 ) -> ModelFitEstimate {
     let metadata = model.gguf_metadata.as_ref();
-    let context_size = metadata
-        .and_then(|value| value.context_length)
-        .unwrap_or(u64::from(DEFAULT_CONTEXT_SIZE))
-        .clamp(MIN_CONTEXT_SIZE, u64::from(DEFAULT_CONTEXT_SIZE)) as u32;
+    let context_size = model.cpu_context_size();
     let (kv_cache_bytes, confidence) =
         match metadata.and_then(|value| value.layer_count.zip(value.embedding_length)) {
             Some((layers, embedding)) => (
@@ -106,6 +101,7 @@ mod tests {
             verification_error: None,
             gguf_metadata: metadata,
             chat_role: crate::models::types::ChatRole::Unconfirmed,
+            last_cpu_load_ms: None,
             modified_at_unix_ms: 1,
             imported_at: "2026-07-15T00:00:00Z".into(),
             last_verified_at: Some("2026-07-15T00:00:00Z".into()),
@@ -159,7 +155,7 @@ mod tests {
 
         assert_eq!(estimate.fit, FitLabel::Excellent);
         assert_eq!(estimate.confidence, FitConfidence::Medium);
-        assert_eq!(estimate.context_size, DEFAULT_CONTEXT_SIZE);
+        assert_eq!(estimate.context_size, 4_096);
         assert!(estimate.kv_cache_bytes > GIB);
         assert!(estimate.estimated_ram_bytes > estimate.weight_bytes);
         assert!(estimate.headroom_bytes > 0);
