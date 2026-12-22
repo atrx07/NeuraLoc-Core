@@ -1,7 +1,12 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::{
     engine_packages::{EnginePackageService, EnginePackageState, LLAMA_CPP_CPU_PACKAGE_ID},
@@ -75,12 +80,33 @@ struct CurrentModel {
     path: String,
 }
 
+#[derive(Default)]
+struct Recovery {
+    attempts: VecDeque<Instant>,
+    pending: Option<(EngineRuntimeStatus, watch::Sender<bool>)>,
+    stopped_session: Option<String>,
+    failure: Option<(String, &'static str)>,
+}
+
+impl Recovery {
+    fn admit(&mut self, now: Instant) -> bool {
+        self.attempts
+            .retain(|at| now.duration_since(*at) < Duration::from_secs(600));
+        if self.attempts.len() >= 2 {
+            return false;
+        }
+        self.attempts.push_back(now);
+        true
+    }
+}
+
 pub struct EngineRuntimeService {
     packages: Arc<EnginePackageService>,
     models: Arc<ModelService>,
     adapter: Arc<LlamaCppEngine>,
     operation: Mutex<()>,
     current_model: Mutex<Option<CurrentModel>>,
+    recovery: Mutex<Recovery>,
 }
 
 impl EngineRuntimeService {
@@ -95,11 +121,20 @@ impl EngineRuntimeService {
             adapter: Arc::new(LlamaCppEngine::new(processes)?),
             operation: Mutex::new(()),
             current_model: Mutex::new(None),
+            recovery: Mutex::new(Recovery::default()),
         })
     }
 
     pub async fn start(&self, request: StartEngineRequest) -> AppResult<EngineRuntimeStatus> {
         let _operation = self.operation.lock().await;
+        self.start_verified(request, None).await
+    }
+
+    async fn start_verified(
+        &self,
+        request: StartEngineRequest,
+        cancel_recovery: Option<watch::Receiver<bool>>,
+    ) -> AppResult<EngineRuntimeStatus> {
         if self.has_active_session().await {
             return Err(AppError::Engine(
                 "stop the active llama.cpp session before loading another model".into(),
@@ -160,12 +195,13 @@ impl EngineRuntimeService {
         let handle = self
             .adapter
             .start(EngineStartRequest {
+                cancel_recovery,
                 model_path: model.path.clone().into(),
                 device_id: "cpu".into(),
                 options,
             })
             .await?;
-        let status = self.status().await?;
+        let status = self.raw_status().await?;
         if status.lifecycle == EngineLifecycle::Ready
             && status.session_id.as_ref() == Some(&handle.session_id)
             && status.model_id.as_ref() == Some(&model.id)
@@ -180,7 +216,83 @@ impl EngineRuntimeService {
         Ok(status)
     }
 
+    // The monitor only supplies a request that previously reached Ready. Never replay chat.
+    pub async fn recover(
+        &self,
+        session_id: &str,
+        request: &StartEngineRequest,
+        notify: impl FnOnce(&EngineRuntimeStatus),
+    ) -> AppResult<Option<EngineRuntimeStatus>> {
+        let _operation = self.operation.lock().await;
+        let mut crashed = self.raw_status().await?;
+        if crashed.session_id.as_deref() != Some(session_id)
+            || crashed.lifecycle != EngineLifecycle::Crashed
+            || crashed.model_id.as_ref() != Some(&request.model_id)
+        {
+            return Ok(None);
+        }
+        let (cancel, receiver) = watch::channel(false);
+        {
+            let mut recovery = self.recovery.lock().await;
+            if recovery.stopped_session.as_deref() == Some(session_id)
+                || recovery
+                    .failure
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == session_id)
+            {
+                return Ok(None);
+            }
+            if !recovery.admit(Instant::now()) {
+                let reason = "Automatic reload paused after two attempts in ten minutes. Load the model manually.";
+                recovery.failure = Some((session_id.into(), reason));
+                crashed.detail = reason.into();
+                return Ok(Some(crashed));
+            }
+            crashed.lifecycle = EngineLifecycle::Recovering;
+            crashed.detail = "llama.cpp exited unexpectedly. Reloading the verified model.".into();
+            recovery.pending = Some((crashed.clone(), cancel));
+        }
+        notify(&crashed);
+        let mut reload = request.clone();
+        reload.context_size = crashed.context_size;
+        let result = self.start_verified(reload, Some(receiver)).await;
+        let mut recovery = self.recovery.lock().await;
+        let (_, cancellation) = recovery.pending.take().expect("serialized recovery");
+        if *cancellation.borrow() {
+            self.adapter.stop().await?;
+            let mut status = self.raw_status().await?;
+            recovery.stopped_session = status.session_id.clone();
+            status.lifecycle = EngineLifecycle::Stopped;
+            status.detail = "Automatic reload cancelled.".into();
+            return Ok(Some(status));
+        }
+        match result {
+            Ok(status) if status.lifecycle == EngineLifecycle::Ready => Ok(Some(status)),
+            result => {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "automatic llama.cpp reload failed");
+                }
+                let mut status = self.raw_status().await?;
+                let reason =
+                    "Automatic reload failed. Check the runtime and model in Model Manager.";
+                recovery.failure = status.session_id.clone().map(|id| (id, reason));
+                status.lifecycle = EngineLifecycle::Crashed;
+                status.detail = reason.into();
+                Ok(Some(status))
+            }
+        }
+    }
+
     pub async fn stop(&self, session_id: &str) -> AppResult<EngineRuntimeStatus> {
+        let mut recovery = self.recovery.lock().await;
+        if let Some((status, cancel)) = &recovery.pending {
+            if status.session_id.as_deref() == Some(session_id) {
+                cancel.send_replace(true);
+                drop(recovery);
+                let _operation = self.operation.lock().await;
+                return self.status().await;
+            }
+        }
         let snapshot = self
             .adapter
             .snapshot()
@@ -191,7 +303,9 @@ impl EngineRuntimeService {
                 "llama.cpp session {session_id} is not active"
             )));
         }
+        recovery.stopped_session = Some(session_id.into());
         self.adapter.stop().await?;
+        drop(recovery);
         self.status().await
     }
 
@@ -216,6 +330,26 @@ impl EngineRuntimeService {
     }
 
     pub async fn status(&self) -> AppResult<EngineRuntimeStatus> {
+        let recovery = self.recovery.lock().await;
+        if let Some((status, _)) = &recovery.pending {
+            return Ok(status.clone());
+        }
+        let mut status = self.raw_status().await?;
+        if let Some(id) = status.session_id.as_deref() {
+            if recovery.stopped_session.as_deref() == Some(id) && status.lifecycle.is_terminal() {
+                status.lifecycle = EngineLifecycle::Stopped;
+                status.detail = lifecycle_detail(status.lifecycle);
+            } else if let Some((failed, reason)) = &recovery.failure {
+                if failed == id {
+                    status.lifecycle = EngineLifecycle::Crashed;
+                    status.detail = (*reason).into();
+                }
+            }
+        }
+        Ok(status)
+    }
+
+    async fn raw_status(&self) -> AppResult<EngineRuntimeStatus> {
         let current_model = self.current_model.lock().await.clone();
         if let Some(snapshot) = self.adapter.snapshot().await {
             let model =
@@ -342,5 +476,180 @@ fn paths_equal(left: &str, right: &Path) -> bool {
     #[cfg(not(windows))]
     {
         left == right
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_state::AppState;
+
+    #[test]
+    fn two_automatic_reloads_per_rolling_ten_minutes() {
+        let mut recovery = Recovery::default();
+        let start = Instant::now();
+        assert!(recovery.admit(start));
+        assert!(recovery.admit(start + Duration::from_secs(20)));
+        assert!(!recovery.admit(start + Duration::from_secs(599)));
+        assert!(recovery.admit(start + Duration::from_secs(600)));
+        assert!(!recovery.admit(start + Duration::from_secs(601)));
+        assert!(recovery.admit(start + Duration::from_secs(620)));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NEURALOC_TEST_LLAMA_SERVER and NEURALOC_TEST_GGUF"]
+    async fn recovers_real_crashes_without_replaying_chat() {
+        let executable = std::env::var("NEURALOC_TEST_LLAMA_SERVER").unwrap();
+        let model = std::env::var("NEURALOC_TEST_GGUF").unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("neuraloc-recovery-{}", uuid::Uuid::new_v4()));
+        let state = AppState::new(&directory).unwrap();
+        let processes = Arc::clone(&state.processes);
+        processes
+            .run_test_with_cleanup(exercise_recovery(
+                state,
+                executable,
+                model,
+                directory.clone(),
+            ))
+            .await;
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    async fn exercise_recovery(
+        state: AppState,
+        executable: String,
+        model: String,
+        directory: std::path::PathBuf,
+    ) {
+        state
+            .engine_packages
+            .stage_test_runtime(Path::new(&executable))
+            .unwrap();
+        let request = StartEngineRequest {
+            model_id: state.models.import_model(&model).unwrap().model.id,
+            context_size: Some(1024),
+            threads: Some(4),
+        };
+        let engine = &state.engines;
+        let first = engine.start(request.clone()).await.unwrap();
+        let id = first.session_id.unwrap();
+        let chat = ChatRequest {
+            session_id: id.clone(),
+            job_id: "crash-test".into(),
+            messages_json:
+                r#"[{"role":"user","content":"Write a long numbered list of one thousand items."}]"#
+                    .into(),
+            max_output_tokens: 512,
+        };
+        let (sink, mut tokens) = tokio::sync::mpsc::channel(32);
+        let interrupt = async {
+            assert!(tokens.recv().await.is_some());
+            state
+                .processes
+                .simulate_crash(first.process_id.as_ref().unwrap())
+                .await;
+            while tokens.recv().await.is_some() {}
+        };
+        let (result, ()) = tokio::join!(engine.generate(chat.clone(), sink), interrupt);
+        assert!(result.is_err());
+        let second = engine
+            .recover(&id, &request, |s| {
+                assert_eq!(s.lifecycle, EngineLifecycle::Recovering)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.lifecycle, EngineLifecycle::Ready);
+        assert_eq!(second.context_size, Some(1024));
+        assert_ne!(second.session_id.as_ref(), Some(&id));
+        assert_eq!(engine.active_generation_count().await, 0);
+        let (sink, _tokens) = tokio::sync::mpsc::channel(32);
+        assert!(engine.generate(chat, sink).await.is_err());
+        assert!(engine
+            .recover(&id, &request, |_| panic!())
+            .await
+            .unwrap()
+            .is_none());
+
+        state
+            .processes
+            .simulate_crash(second.process_id.as_ref().unwrap())
+            .await;
+        let third = engine
+            .recover(second.session_id.as_ref().unwrap(), &request, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(third.lifecycle, EngineLifecycle::Ready);
+        assert!(engine.health().await.unwrap().ready);
+        state
+            .processes
+            .simulate_crash(third.process_id.as_ref().unwrap())
+            .await;
+        let blocked = engine
+            .recover(third.session_id.as_ref().unwrap(), &request, |_| panic!())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(blocked.lifecycle, EngineLifecycle::Crashed);
+        assert!(engine
+            .status()
+            .await
+            .unwrap()
+            .detail
+            .contains("two attempts"));
+        assert_eq!(state.processes.active_count().await, 0);
+
+        // Manual loading stays available. Exercise cancellation in a fresh window.
+        let manual = engine.start(request.clone()).await.unwrap();
+        engine.recovery.lock().await.attempts.clear();
+        state
+            .processes
+            .simulate_crash(manual.process_id.as_ref().unwrap())
+            .await;
+        let manual_id = manual.session_id.unwrap();
+        let cancel = async {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while engine.raw_status().await.unwrap().lifecycle != EngineLifecycle::LoadingModel
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                engine.status().await.unwrap().lifecycle,
+                EngineLifecycle::Recovering
+            );
+            engine.stop(&manual_id).await.unwrap()
+        };
+        let (result, stopped) = tokio::join!(engine.recover(&manual_id, &request, |_| {}), cancel);
+        assert_eq!(stopped.lifecycle, EngineLifecycle::Stopped);
+        assert_eq!(result.unwrap().unwrap().lifecycle, EngineLifecycle::Stopped);
+        assert_eq!(state.processes.active_count().await, 0);
+
+        let last = engine.start(request.clone()).await.unwrap();
+        state
+            .processes
+            .simulate_crash(last.process_id.as_ref().unwrap())
+            .await;
+        // Point only the isolated test index at a nonexistent file.
+        state
+            .database
+            .connection()
+            .execute(
+                "UPDATE models SET path = ?1",
+                [directory.join("missing.gguf").to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let failed = engine
+            .recover(last.session_id.as_ref().unwrap(), &request, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(failed.lifecycle, EngineLifecycle::Crashed);
+        assert!(failed.detail.contains("reload failed"));
+        assert_eq!(state.processes.active_count().await, 0);
     }
 }

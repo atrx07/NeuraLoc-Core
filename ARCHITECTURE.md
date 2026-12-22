@@ -374,7 +374,7 @@ Any active state -> Error
 
 An unexpected exit from Ready or Busy counts as a crash even when the exit code is zero. A stop request takes precedence over a late Ready transition. Final shutdown closes process admission before collecting owned children.
 
-Recovery is bounded. A crash may restart at most twice within ten minutes by default. OOM fallback is a separate, user-configurable policy and records every changed setting.
+The Rust monitor follows a previously ready CPU session across replacement session IDs. On unexpected exit it allows one reload per crash and at most two automatic attempts per rolling ten minutes per running app. It rechecks the model and package, keeps context size and thread settings, and repeats the authenticated startup checks. Status reports Recovering until the replacement is ready or cancelled. A failed reload or exhausted budget requires manual loading. Chat requests are session-bound and never replayed. Initial load failures do not trigger recovery. Configurable OOM fallback remains separate and unimplemented.
 
 ## Internal transport and ports
 

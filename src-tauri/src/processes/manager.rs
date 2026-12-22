@@ -41,6 +41,8 @@ struct ProcessRecord {
 }
 
 enum ProcessControl {
+    #[cfg(test)]
+    SimulateCrash,
     Stop {
         grace: Duration,
         reply: oneshot::Sender<AppResult<()>>,
@@ -119,6 +121,12 @@ impl ProcessManager {
                 finish_process(&record, result, false);
             }
             control = receiver.recv() => {
+                #[cfg(test)]
+                if matches!(control, Some(ProcessControl::SimulateCrash)) {
+                    child.start_kill().unwrap();
+                    finish_process(&record, child.wait().await, false);
+                    return;
+                }
                 if let Some(ProcessControl::Stop { grace, reply }) = control {
                     record.summary.lock().state = EngineLifecycle::Stopping;
                     let result = match timeout(grace, child.wait()).await {
@@ -206,6 +214,39 @@ impl ProcessManager {
             return Ok(());
         }
         response.await.unwrap_or(Ok(()))
+    }
+
+    #[cfg(test)]
+    pub async fn run_test_with_cleanup(
+        &self,
+        test: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        // Tokio captures assertions in the test task so cleanup runs before unwinding.
+        let result = tokio::spawn(test).await;
+        let remaining = self.active_count().await;
+        self.stop_all().await;
+        if let Err(error) = result {
+            std::panic::resume_unwind(error.into_panic());
+        }
+        assert_eq!(remaining, 0, "test left a child running");
+    }
+
+    #[cfg(test)]
+    pub async fn simulate_crash(&self, id: &str) {
+        let record = self.processes.lock().await[id].clone();
+        record
+            .control
+            .send(ProcessControl::SimulateCrash)
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(5), async {
+            while !record.summary.lock().state.is_terminal() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(record.summary.lock().state, EngineLifecycle::Crashed);
     }
 
     pub async fn stop_all(&self) {

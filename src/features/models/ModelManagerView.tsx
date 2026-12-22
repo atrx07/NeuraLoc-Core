@@ -538,7 +538,7 @@ function RuntimeSession({
       <span className="runtime-icon"><Activity size={19} /></span>
       <div className="runtime-copy">
         <div><strong>{status.modelName ?? "llama.cpp engine"}</strong><span className={`model-state ${tone}`}>{label}</span></div>
-        <p>{status.backendVersion ? `${status.backendVersion} - CPU` : status.detail}</p>
+        <p>{status.backendVersion && !["recovering", "crashed"].includes(status.lifecycle) ? `${status.backendVersion} - CPU` : status.detail}</p>
       </div>
       <div className="runtime-actions">
         {status.sessionId && <button className={`icon-button ${showLogs ? "active-control" : ""}`} onClick={onToggleLogs} title="Retained engine logs" type="button"><SquareTerminal size={17} /></button>}

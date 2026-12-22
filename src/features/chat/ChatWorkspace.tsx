@@ -240,7 +240,15 @@ export function ChatWorkspace() {
     const unlisteners: Array<() => void> = [];
     const keep = (unlisten: () => void) => disposed ? unlisten() : unlisteners.push(unlisten);
 
-    void bridge.onEngineStateChanged(setRuntimeStatus).then(keep);
+    void bridge.onEngineStateChanged((status) => {
+      setRuntimeStatus(status);
+      if (status.lifecycle === "crashed" || status.lifecycle === "recovering") {
+        // Preserve a Model Manager selection for manual reload without changing saved settings.
+        setPreferredModelId((current) => status.modelId ?? current);
+      }
+      if (status.lifecycle === "crashed") setError(status.detail);
+      if (status.lifecycle === "recovering") setError(null);
+    }).then(keep);
     void bridge.onChatToken((batch, sequence) => {
       const previous = tokenSequences.current.get(batch.jobId) ?? 0;
       if (sequence <= previous) return;
@@ -722,23 +730,25 @@ export function ChatWorkspace() {
   }
 
   const selectionIssue = selectedModel ? modelBlock(selectedModel) : selectedModelId ? "File missing" : null;
+  const recovering = runtimeStatus?.lifecycle === "recovering";
   const lastLoad = lastLoadLabel(selectedModel?.lastCpuLoadMs ?? null);
   const statusCopy = selectionIssue ?? runtimeIssue ?? chatStatus(runtimeStatus, selectedModel);
   const loadBlock = selectionIssue ?? runtimeIssue ?? (selectedModelBlocked ? "Memory budget exceeded" : null);
   const loadButton = selectedModel && !modelReady && !generating && (
     <button
       className="primary-button"
-      disabled={modelOperation !== null || !!loadBlock}
+      disabled={recovering || modelOperation !== null || !!loadBlock}
       onClick={() => void loadModel(selectedModel)}
       title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? lastLoad ?? "Load model"}
       type="button"
     >
-      {modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
-      {loadBlock ?? "Load model"}
+      {recovering || modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
+      {recovering ? "Recovering" : loadBlock ?? "Load model"}
     </button>
   );
   const composerPlaceholder = modelReady
     ? `Message ${selectedModel?.displayName ?? "local model"}`
+    : recovering ? "Reloading after an unexpected exit. Messages will not be resent."
     : modelOperation === "load"
       ? `Loading ${selectedModel?.displayName ?? "model"}...`
       : "Select and load a model to begin";
@@ -808,7 +818,7 @@ export function ChatWorkspace() {
         <button aria-label="Conversation history" className="icon-button history-toggle" onClick={() => setHistoryOpen((current) => !current)} title="Conversation history" type="button"><PanelLeft size={17} /></button>
         <label>Model<select
           aria-label="Chat model"
-          disabled={loading || modelOperation !== null || generating}
+          disabled={loading || modelOperation !== null || generating || recovering}
           onChange={(event) => void selectModel(event.target.value)}
           value={selectedModelId ?? "none"}
         >
@@ -851,14 +861,14 @@ export function ChatWorkspace() {
           <MemoryStick size={14} />
           <span><strong>{fitLabel(selectedModelFit.fit)}</strong><small>{formatBytes(selectedModelFit.estimatedRamBytes)} RAM</small></span>
         </div>}
-        <div className={`chat-runtime-state ${runtimeStatus?.lifecycle ?? "installed"}`} title={lastLoad ?? statusCopy}>
-          {modelOperation === "load" || loading ? <LoaderCircle className="spin" size={14} /> : <span />}
+        <div className={`chat-runtime-state ${runtimeStatus?.lifecycle ?? "installed"}`} title={recovering || runtimeStatus?.lifecycle === "crashed" ? runtimeStatus.detail : lastLoad ?? statusCopy}>
+          {recovering || modelOperation === "load" || loading ? <LoaderCircle className="spin" size={14} /> : <span />}
           <small>{modelOperation === "load" && lastLoad ? lastLoad : statusCopy}</small>
         </div>
         {activeJobId
           ? <button className="icon-button danger-action" onClick={() => void cancelGeneration()} title="Stop generation" type="button"><Square size={15} /></button>
           : runtimeStatus?.sessionId && isEngineActive(runtimeStatus)
-            ? <button className="icon-button danger-action" disabled={modelOperation === "stop"} onClick={() => void stopModel()} title={modelOperation === "load" ? "Cancel model loading" : "Unload model"} type="button">{modelOperation === "stop" ? <LoaderCircle className="spin" size={16} /> : <Square size={15} />}</button>
+            ? <button className="icon-button danger-action" disabled={modelOperation === "stop"} onClick={() => void stopModel()} title={recovering ? "Cancel recovery" : modelOperation === "load" ? "Cancel model loading" : "Unload model"} type="button">{modelOperation === "stop" ? <LoaderCircle className="spin" size={16} /> : <Square size={15} />}</button>
             : <button className="icon-button" title="Generation settings" type="button"><SlidersHorizontal size={18} /></button>}
       </div>
 

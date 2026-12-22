@@ -26,6 +26,7 @@ pub struct EngineStartRequest {
     pub model_path: PathBuf,
     pub device_id: String,
     pub options: BTreeMap<String, String>,
+    pub cancel_recovery: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +47,7 @@ pub struct EngineHealth {
 
 #[derive(Debug, Clone)]
 pub struct ChatRequest {
+    pub session_id: String,
     pub job_id: String,
     pub messages_json: String,
     pub max_output_tokens: u32,

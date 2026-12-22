@@ -439,7 +439,7 @@ impl InferenceEngine for LlamaCppEngine {
         Ok(())
     }
 
-    async fn start(&self, request: EngineStartRequest) -> AppResult<EngineHandle> {
+    async fn start(&self, mut request: EngineStartRequest) -> AppResult<EngineHandle> {
         if request.device_id != "cpu" {
             return Err(AppError::Engine(
                 "the installed llama.cpp package supports only the CPU route".into(),
@@ -462,6 +462,13 @@ impl InferenceEngine for LlamaCppEngine {
 
         let mut last_bind_error = None;
         for _ in 0..MAX_PORT_ATTEMPTS {
+            if request
+                .cancel_recovery
+                .as_ref()
+                .is_some_and(|rx| *rx.borrow())
+            {
+                return Err(AppError::Cancelled("engine recovery stopped".into()));
+            }
             let reservation = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| {
                 AppError::Engine(format!("a loopback port could not be reserved: {error}"))
             })?;
@@ -501,7 +508,17 @@ impl InferenceEngine for LlamaCppEngine {
             };
             self.state.lock().await.session = Some(session.clone());
 
-            match self.wait_until_ready(&session).await {
+            // Do not drop the spawn future: an owned child must always reach cleanup.
+            let readiness = if let Some(cancel) = &mut request.cancel_recovery {
+                tokio::select! {
+                    biased;
+                    _ = cancel.changed() => Err(AppError::Cancelled("engine recovery stopped".into())),
+                    result = self.wait_until_ready(&session) => result,
+                }
+            } else {
+                self.wait_until_ready(&session).await
+            };
+            match readiness {
                 Ok(()) => {
                     self.processes
                         .set_state(&process_id, EngineLifecycle::Ready)
@@ -523,7 +540,7 @@ impl InferenceEngine for LlamaCppEngine {
                         .processes
                         .stop_with_grace(&process_id, Duration::from_millis(250))
                         .await;
-                    if bind_failed {
+                    if bind_failed && !matches!(error, AppError::Cancelled(_)) {
                         last_bind_error = Some(error);
                         continue;
                     }
@@ -666,7 +683,7 @@ impl ChatEngine for LlamaCppEngine {
             .summary(&session.process_id)
             .await
             .ok_or_else(|| AppError::Engine("the llama.cpp process is unavailable".into()))?;
-        if summary.state != EngineLifecycle::Ready {
+        if request.session_id != session.session_id || summary.state != EngineLifecycle::Ready {
             return Err(AppError::Engine(
                 "the llama.cpp model session is not ready".into(),
             ));
@@ -1126,6 +1143,7 @@ mod tests {
     #[test]
     fn disables_thinking_in_chat_payloads() {
         let payload = build_chat_payload(&ChatRequest {
+            session_id: "test-session".into(),
             job_id: "payload-test".into(),
             messages_json: serde_json::json!([{
                 "role": "user",
@@ -1170,6 +1188,13 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires NEURALOC_TEST_LLAMA_SERVER and NEURALOC_TEST_GGUF"]
     async fn loads_streams_and_stops_a_real_local_model() {
+        let processes = Arc::new(ProcessManager::default());
+        processes
+            .run_test_with_cleanup(exercise_real_model(Arc::clone(&processes)))
+            .await;
+    }
+
+    async fn exercise_real_model(processes: Arc<ProcessManager>) {
         let executable = PathBuf::from(
             std::env::var("NEURALOC_TEST_LLAMA_SERVER")
                 .expect("NEURALOC_TEST_LLAMA_SERVER must point to llama-server.exe"),
@@ -1178,7 +1203,6 @@ mod tests {
             std::env::var("NEURALOC_TEST_GGUF")
                 .expect("NEURALOC_TEST_GGUF must point to a tensor-bearing GGUF"),
         );
-        let processes = Arc::new(ProcessManager::default());
         let engine = Arc::new(LlamaCppEngine::new(Arc::clone(&processes)).unwrap());
         engine
             .prepare(EngineConfig {
@@ -1190,6 +1214,7 @@ mod tests {
             .unwrap();
         let handle = engine
             .start(EngineStartRequest {
+                cancel_recovery: None,
                 model_path: model,
                 device_id: "cpu".into(),
                 options: BTreeMap::from([("context_size".into(), "1024".into())]),
@@ -1208,10 +1233,12 @@ mod tests {
 
         let (sink, mut tokens) = tokio::sync::mpsc::channel(32);
         let generation_engine = Arc::clone(&engine);
+        let session_id = handle.session_id.clone();
         let generation = tokio::spawn(async move {
             generation_engine
                 .generate(
                     ChatRequest {
+                        session_id,
                         job_id: "real-model-smoke".into(),
                         messages_json: smoke_messages,
                         max_output_tokens: 256,
@@ -1233,10 +1260,12 @@ mod tests {
 
         let (sink, _tokens) = tokio::sync::mpsc::channel(32);
         let generation_engine = Arc::clone(&engine);
+        let session_id = handle.session_id.clone();
         let cancellation = tokio::spawn(async move {
             generation_engine
                 .generate(
                     ChatRequest {
+                        session_id,
                         job_id: "real-model-cancel".into(),
                         messages_json: serde_json::json!([{
                             "role": "user",
@@ -1251,6 +1280,12 @@ mod tests {
         });
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
+            if cancellation.is_finished() {
+                panic!(
+                    "generation ended before cancellation: {:?}",
+                    cancellation.await
+                );
+            }
             if processes
                 .summary(&handle.process_id)
                 .await

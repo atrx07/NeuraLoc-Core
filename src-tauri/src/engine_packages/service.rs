@@ -237,6 +237,34 @@ impl EnginePackageService {
         self.packages_root.join(&manifest.id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn stage_test_runtime(&self, executable: &Path) -> AppResult<()> {
+        let manifest = self.manifest(super::LLAMA_CPP_CPU_PACKAGE_ID)?;
+        let root = self.install_path(manifest);
+        std::fs::create_dir(&root)?;
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(executable.parent().unwrap())? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.file_name().to_string_lossy().into_owned();
+            if !path.ends_with(".dll") && path != "llama-server.exe" {
+                continue;
+            }
+            let dest = root.join(&path);
+            std::fs::copy(entry.path(), &dest)?;
+            let (size_bytes, sha256) = hash_file(&dest)?;
+            files.push(InstalledPackageFile {
+                path,
+                size_bytes,
+                sha256,
+            });
+        }
+        self.repository
+            .upsert(&self.ready_record(manifest, root, files, None))
+    }
+
     fn pending_record(
         &self,
         manifest: &EnginePackageManifest,

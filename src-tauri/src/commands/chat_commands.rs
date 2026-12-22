@@ -189,6 +189,7 @@ pub async fn start_chat_generation(
     );
     let generation = state.engines.generate(
         ChatRequest {
+            session_id: request.session_id.clone(),
             job_id: request.job_id.clone(),
             messages_json,
             max_output_tokens: request.max_output_tokens,
