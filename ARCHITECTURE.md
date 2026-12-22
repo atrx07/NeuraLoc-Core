@@ -310,6 +310,10 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `get_settings` | none | complete non-secret settings |
 | `update_settings` | typed patch | validated settings |
 | `list_models` | none | model summaries |
+| `get_model_catalog` | none | signed bundled entries and CPU estimates |
+| `list_model_downloads` | none | persisted progress snapshots |
+| `start_model_download` | catalog ID, restart flag | terminal transfer snapshot; progress via `download://progress` |
+| `pause_model_download` | catalog ID | pause request accepted |
 | `import_model` | dialog-granted GGUF path | indexed model and duplicate state |
 | `scan_model_folder` | scan ID and dialog-granted folder | scan summary |
 | `cancel_model_scan` | scan ID | accepted/current state |

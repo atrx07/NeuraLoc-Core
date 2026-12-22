@@ -34,10 +34,10 @@ pub struct Catalog {
     entries: Vec<Entry>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Entry {
-    id: String,
+pub(crate) struct Entry {
+    pub id: String,
     name: String,
     family: String,
     task: String,
@@ -45,12 +45,12 @@ struct Entry {
     quantization: String,
     parameter_count: u64,
     context_length: u32,
-    size_bytes: u64,
-    sha256: String,
+    pub size_bytes: u64,
+    pub sha256: String,
     license: String,
     tags: Vec<String>,
-    file_name: String,
-    url: String,
+    pub file_name: String,
+    pub url: String,
     projector_required: bool,
     package_id: String,
     kv_bytes_per_token: u64,
@@ -74,6 +74,14 @@ pub fn snapshot() -> AppResult<CatalogSnapshot> {
         })
         .collect();
     Ok(CatalogSnapshot { catalog, estimates })
+}
+
+pub(crate) fn asset(id: &str) -> AppResult<Entry> {
+    bundled()?
+        .entries
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| AppError::Operation("Unknown catalog model.".into()))
 }
 
 fn bundled() -> AppResult<Catalog> {

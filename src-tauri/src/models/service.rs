@@ -69,6 +69,14 @@ impl ModelService {
 
     pub fn import_model(&self, path: &str) -> AppResult<ImportModelOutcome> {
         let granted = PathGrantService::model_file(path)?;
+        self.index(granted, None)
+    }
+
+    pub(super) fn index(
+        &self,
+        granted: GrantedModelFile,
+        verified_digest: Option<String>,
+    ) -> AppResult<ImportModelOutcome> {
         let existing = self
             .repository
             .find_existing(&granted.canonical_path, granted.file_identity.as_deref())?;
@@ -95,6 +103,14 @@ impl ModelService {
         });
 
         apply_inspection(&mut model, &granted, now);
+        if let Some(digest) = verified_digest {
+            if model.verification_state != VerificationState::Ready {
+                return Err(AppError::InvalidModel(
+                    "Downloaded GGUF failed inspection.".into(),
+                ));
+            }
+            model.sha256 = Some(digest);
+        }
         if already_indexed {
             self.repository.update_verification(&model)?;
         } else {
@@ -114,6 +130,7 @@ impl ModelService {
         let now = Utc::now().to_rfc3339();
         if !Path::new(&model.path).exists() {
             model.verification_state = VerificationState::Missing;
+            model.sha256 = None;
             model.last_cpu_load_ms = None;
             model.verification_error =
                 Some("The indexed file no longer exists at this path.".into());
@@ -126,6 +143,7 @@ impl ModelService {
             Ok(granted) => apply_inspection(&mut model, &granted, now),
             Err(error) => {
                 model.verification_state = VerificationState::Invalid;
+                model.sha256 = None;
                 model.verification_error = Some(error.to_string());
                 model.gguf_metadata = None;
                 model.chat_role = ChatRole::Unconfirmed;
@@ -301,6 +319,7 @@ fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verifie
         || model.modified_at_unix_ms != granted.modified_at_unix_ms
         || model.file_identity != granted.file_identity
     {
+        model.sha256 = None;
         model.last_cpu_load_ms = None;
     }
     model.path = granted.canonical_path.to_string_lossy().into_owned();
@@ -329,6 +348,7 @@ fn apply_inspection(model: &mut ModelRecord, granted: &GrantedModelFile, verifie
             model.chat_role = ChatRole::Unconfirmed;
             model.last_cpu_load_ms = None;
             model.verification_state = VerificationState::Invalid;
+            model.sha256 = None;
             model.verification_error = Some(error.to_string());
         }
     }

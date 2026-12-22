@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::models::downloads::Progress;
 use tauri::{AppHandle, State};
 use tauri_plugin_fs::FsExt;
 
@@ -11,6 +12,44 @@ use crate::{
         ModelScanSummary, ScanModelFolderRequest,
     },
 };
+
+#[tauri::command]
+pub fn list_model_downloads(state: State<'_, AppState>) -> Result<Vec<Progress>, IpcError> {
+    state.downloads.list().map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn pause_model_download(state: State<'_, AppState>, catalog_id: String) -> bool {
+    state.downloads.pause(Some(&catalog_id))
+}
+
+#[tauri::command]
+pub async fn start_model_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    catalog_id: String,
+    restart: bool,
+) -> Result<Progress, IpcError> {
+    let result = state
+        .downloads
+        .start(
+            &catalog_id,
+            restart,
+            &state.settings,
+            Arc::clone(&state.models),
+            |progress| {
+                if let Err(error) =
+                    state
+                        .events
+                        .emit(&app, "download://progress", &catalog_id, progress)
+                {
+                    tracing::warn!(%error,"download event failed");
+                }
+            },
+        )
+        .await;
+    result.map_err(Into::into)
+}
 
 #[tauri::command]
 pub fn get_model_catalog() -> Result<crate::catalog::CatalogSnapshot, IpcError> {

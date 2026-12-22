@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub struct AppState {
+    pub downloads: crate::models::downloads::Downloads,
     pub database: Arc<Database>,
     pub conversations: Arc<ConversationService>,
     pub events: Arc<EventEmitter>,
@@ -56,6 +57,10 @@ impl AppState {
         let hardware = HardwareService::new(Arc::clone(&processes));
         let settings = SettingsService::load(Arc::clone(&database))?;
         Ok(Self {
+            downloads: crate::models::downloads::Downloads::new(
+                data_directory,
+                Arc::clone(&database),
+            )?,
             database,
             conversations,
             events,

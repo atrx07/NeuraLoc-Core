@@ -122,7 +122,7 @@ fn canonicalize_for_storage(path: &Path) -> AppResult<PathBuf> {
     Ok(canonical)
 }
 
-fn reject_reparse_point(metadata: &Metadata) -> AppResult<()> {
+pub(super) fn reject_reparse_point(metadata: &Metadata) -> AppResult<()> {
     if metadata.file_type().is_symlink() {
         return Err(AppError::InvalidPath(
             "symbolic links are not accepted for model imports".into(),

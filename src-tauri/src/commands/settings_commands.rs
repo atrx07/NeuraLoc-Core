@@ -16,5 +16,9 @@ pub fn update_settings(
     state: State<'_, AppState>,
     patch: SettingsPatch,
 ) -> Result<AppSettings, IpcError> {
-    state.settings.update(patch).map_err(Into::into)
+    let settings = state.settings.update(patch)?;
+    if !settings.internet_access {
+        state.downloads.pause(None);
+    }
+    Ok(settings)
 }

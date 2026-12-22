@@ -1,3 +1,4 @@
+pub(crate) mod downloads;
 mod fit;
 mod gguf;
 mod path_grants;

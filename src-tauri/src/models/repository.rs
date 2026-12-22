@@ -126,6 +126,7 @@ impl ModelRepository {
                modified_at_unix_ms = ?9,
                last_verified_at = ?10,
                file_identity = ?11,
+               sha256 = ?12,
                compatibility_json = CASE
                  WHEN NOT json_valid(compatibility_json) THEN '{}'
                  WHEN ?6 <> 'ready' OR size_bytes <> ?5 OR modified_at_unix_ms <> ?9
@@ -145,6 +146,7 @@ impl ModelRepository {
                 model.modified_at_unix_ms,
                 model.last_verified_at,
                 model.file_identity,
+                model.sha256,
             ],
         )?;
         if changed == 0 {

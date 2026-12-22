@@ -6,7 +6,15 @@
 
 Schema 1 accepts only the reviewed Qwen3 text models, exact filenames at immutable Hugging Face revisions, and the pinned Windows CPU package. The GGUF repositories supply parameter counts, context metadata, byte sizes, LFS SHA-256 values and licenses: [0.6B](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/tree/23749fefcc72300e3a2ad315e1317431b06b590a), [1.7B](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/tree/90862c4b9d2787eaed51d12237eafdfe7c5f6077), [4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/bc640142c66e1fdd12af0bd68f40445458f3869b). KV bytes per token use the published Qwen configurations (layers x 8 KV heads x 128 dimensions x 4 bytes for fp16 keys and values). The installed-library CPU budget applies at 4,096 tokens. Estimates are not measured peak allocations.
 
-`get_model_catalog` takes no arguments and returns the verified catalog and a fresh CPU fit estimate per ID. Failure disables catalog data only; local imports remain independent. No refresh endpoint or model transfer is enabled.
+`get_model_catalog` takes no arguments and returns the verified catalog and a fresh CPU fit estimate per ID. Failure disables catalog data only; local imports remain independent. No refresh endpoint is enabled.
+
+### Native model transfers
+
+The native commands accept a catalog ID, never a renderer URL or path. Each start rechecks the signed entry and Internet access. Disabling access requests a pause. Only one transfer runs at a time; startup marks interrupted work paused and never reconnects automatically. The controls are not yet exposed in Catalog.
+
+Rust follows at most four redirects over HTTPS to huggingface.co, us.aws.cdn.hf.co or cas-bridge.xethub.hf.co. Each hop pins public IPv4 answers with proxies disabled. Signed redirect URLs are not persisted or returned. Transfer progress is stored in SQLite and emitted on state changes and at half-second intervals during writes.
+
+The managed models/llm directory must have room for the remaining bytes plus 512 MiB. Resume uses the actual sibling .partial length, a strong ETag, Range and If-Range. Changed validators or unexpected ranges require an explicit restart, never an unchecked append. A complete file must match the signed size and SHA-256 and pass GGUF inspection before no-overwrite hard-link publication on the same volume. The shared model index stores its verified digest. A retry can verify and reindex an existing destination without overwriting it. A filesystem supporting hard links is required. Real CDN and desktop acceptance are still pending.
 
 ## Signing and rotation
 
