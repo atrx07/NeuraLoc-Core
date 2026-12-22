@@ -554,9 +554,6 @@ impl InferenceEngine for LlamaCppEngine {
             return Ok(());
         }
         self.processes
-            .set_state(&session.process_id, EngineLifecycle::Stopping)
-            .await?;
-        self.processes
             .stop_with_grace(&session.process_id, Duration::from_millis(250))
             .await
     }
@@ -701,11 +698,13 @@ impl ChatEngine for LlamaCppEngine {
             .processes
             .summary(&session.process_id)
             .await
-            .is_some_and(|summary| !summary.state.is_terminal())
+            .is_some_and(|summary| summary.state == EngineLifecycle::Busy)
         {
-            self.processes
+            // A concurrent stop or exit takes precedence over returning to ready.
+            let _ = self
+                .processes
                 .set_state(&session.process_id, EngineLifecycle::Ready)
-                .await?;
+                .await;
         }
         result
     }

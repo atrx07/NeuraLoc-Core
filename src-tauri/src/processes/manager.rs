@@ -2,7 +2,10 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::Path,
     process::{ExitStatus, Stdio},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -47,6 +50,7 @@ enum ProcessControl {
 #[derive(Clone, Default)]
 pub struct ProcessManager {
     processes: Arc<Mutex<HashMap<String, Arc<ProcessRecord>>>>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl ProcessManager {
@@ -70,6 +74,11 @@ impl ProcessManager {
         apply_baseline_environment(&mut command);
         command.envs(options.environment);
 
+        // Serialize spawn and registration with the final shutdown snapshot.
+        let mut processes = self.processes.lock().await;
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err(AppError::Process("the application is shutting down".into()));
+        }
         let mut child = command
             .spawn()
             .map_err(|error| AppError::Process(format!("could not start {label}: {error}")))?;
@@ -95,10 +104,7 @@ impl ProcessManager {
             logs,
             control,
         });
-        self.processes
-            .lock()
-            .await
-            .insert(id.clone(), Arc::clone(&record));
+        processes.insert(id.clone(), Arc::clone(&record));
         tauri::async_runtime::spawn(Self::supervise(child, record, receiver));
         Ok(id)
     }
@@ -183,8 +189,12 @@ impl ProcessManager {
             .get(id)
             .cloned()
             .ok_or_else(|| AppError::Process(format!("owned process {id} was not found")))?;
-        if record.summary.lock().state.is_terminal() {
-            return Ok(());
+        {
+            let mut summary = record.summary.lock();
+            if summary.state.is_terminal() {
+                return Ok(());
+            }
+            summary.state = EngineLifecycle::Stopping;
         }
         let (reply, response) = oneshot::channel();
         if record
@@ -199,6 +209,7 @@ impl ProcessManager {
     }
 
     pub async fn stop_all(&self) {
+        self.shutting_down.store(true, Ordering::Release);
         let ids: Vec<String> = self
             .processes
             .lock()
@@ -221,9 +232,9 @@ impl ProcessManager {
             .cloned()
             .ok_or_else(|| AppError::Process(format!("owned process {id} was not found")))?;
         let mut summary = record.summary.lock();
-        if summary.state.is_terminal() {
+        if summary.state.is_terminal() || summary.state == EngineLifecycle::Stopping {
             return Err(AppError::Process(format!(
-                "owned process {id} has already exited"
+                "owned process {id} is stopping or has already exited"
             )));
         }
         summary.state = state;
@@ -380,6 +391,15 @@ fn apply_baseline_environment(command: &mut Command) {
     }
 }
 
+fn exit_state(state: EngineLifecycle, success: bool, stop_requested: bool) -> EngineLifecycle {
+    let serving = matches!(state, EngineLifecycle::Ready | EngineLifecycle::Busy);
+    if stop_requested || state == EngineLifecycle::Stopping || (success && !serving) {
+        EngineLifecycle::Stopped
+    } else {
+        EngineLifecycle::Crashed
+    }
+}
+
 fn finish_process(
     record: &ProcessRecord,
     result: std::io::Result<ExitStatus>,
@@ -388,11 +408,7 @@ fn finish_process(
     match result {
         Ok(status) => {
             let mut summary = record.summary.lock();
-            summary.state = if stop_requested || status.success() {
-                EngineLifecycle::Stopped
-            } else {
-                EngineLifecycle::Crashed
-            };
+            summary.state = exit_state(summary.state, status.success(), stop_requested);
             summary.exit_code = status.code();
             summary.ended_at = Some(Utc::now().to_rfc3339());
         }
@@ -571,6 +587,35 @@ mod tests {
         let summary = wait_for_terminal(&manager, &id).await;
         assert_eq!(summary.state, EngineLifecycle::Crashed);
         assert_eq!(summary.exit_code, Some(17));
+    }
+
+    #[test]
+    fn only_unexpected_serving_exits_treat_success_as_a_crash() {
+        use EngineLifecycle::*;
+        for state in [Ready, Busy] {
+            assert_eq!(exit_state(state, true, false), Crashed);
+            assert_eq!(exit_state(state, false, true), Stopped);
+        }
+        assert_eq!(exit_state(Stopping, false, false), Stopped);
+        assert_eq!(exit_state(Starting, true, false), Stopped);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_rejects_late_spawns_from_other_handles() {
+        let manager = ProcessManager::default();
+        let other = manager.clone();
+        let executable = TestExecutable::copy_from_current();
+        manager.stop_all().await;
+        assert!(other
+            .spawn_owned(
+                "fixture",
+                &executable.0,
+                &fixture_args(),
+                fixture_options("exit")
+            )
+            .await
+            .is_err());
+        assert_eq!(manager.active_count().await, 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

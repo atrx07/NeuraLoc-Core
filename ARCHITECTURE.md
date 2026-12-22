@@ -372,6 +372,8 @@ Starting|LoadingModel|Ready|Busy -> Crashed -> Recovering -> Starting
 Any active state -> Error
 ```
 
+An unexpected exit from Ready or Busy counts as a crash even when the exit code is zero. A stop request takes precedence over a late Ready transition. Final shutdown closes process admission before collecting owned children.
+
 Recovery is bounded. A crash may restart at most twice within ten minutes by default. OOM fallback is a separate, user-configurable policy and records every changed setting.
 
 ## Internal transport and ports
