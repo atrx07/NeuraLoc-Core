@@ -1,4 +1,17 @@
-import type { CatalogEntry, ModelRecord } from "../../types/domain";
+import type { CatalogEntry, ModelDownload, ModelRecord } from "../../types/domain";
+
+export function transferring(job: ModelDownload) {
+  return job.state === "queued" || job.state === "downloading" || job.state === "verifying";
+}
+
+export function downloadAction(job: ModelDownload | undefined, installed: boolean) {
+  if (job?.state === "verifying") return null;
+  if (job && transferring(job)) return "Pause";
+  if (installed) return null;
+  if (job?.state === "paused") return "Resume";
+  if (job?.state === "failed") return "Retry";
+  return job?.state === "completed" ? "Reinstall" : "Download";
+}
 
 export function filterCatalog(entries: CatalogEntry[], query: string, quantization: string) {
   const terms = query.toLowerCase().trim().split(/\s+/);

@@ -3,6 +3,7 @@ import { Activity, HardDrive, ShieldCheck } from "lucide-react";
 import { Sidebar } from "../components/Sidebar";
 import { ChatWorkspace } from "../features/chat/ChatWorkspace";
 import { HardwareView } from "../features/hardware/HardwareView";
+import { transferring } from "../features/models/catalog";
 import { SettingsView } from "../features/settings/SettingsView";
 import { PromptLibraryView } from "../features/prompts/PromptLibraryView";
 import { WorkspaceView } from "../features/workspaces/WorkspaceView";
@@ -29,6 +30,32 @@ export function App() {
   const theme = useAppStore((state) => state.theme);
   const setTheme = useAppStore((state) => state.setTheme);
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const activeDownload = useAppStore((state) => state.downloads.some(transferring));
+  const jobCount = (snapshot?.activeJobs ?? 0) + Number(activeDownload);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten = () => {};
+    async function subscribe() {
+      const stop = await bridge.onModelDownload((job) => {
+        if (!disposed) useAppStore.getState().updateDownload(job);
+      });
+      if (disposed) return stop();
+      unlisten = stop;
+      const before = useAppStore.getState().downloads;
+      const rows = await bridge.listModelDownloads();
+      if (disposed) return;
+      // Keep newer events that arrived during the initial SQLite read.
+      useAppStore.setState(({ downloads }) => {
+        const changed = downloads.filter((row) => !before.includes(row));
+        return { downloads: [...changed, ...rows.filter((row) => !changed.some((item) => item.catalogId === row.catalogId))] };
+      });
+    }
+    void subscribe().catch((reason) => {
+      if (!disposed) useAppStore.setState({ downloadError: reason?.message ?? "Download status unavailable." });
+    });
+    return () => { disposed = true; unlisten(); };
+  }, []);
 
   useEffect(() => {
     void Promise.all([bridge.getAppSnapshot(), bridge.getSettings()]).then(([app, settings]) => {
@@ -72,7 +99,7 @@ export function App() {
             <h1>{viewTitles[activeView]}</h1>
           </div>
           <div className="topbar-status">
-            <div title="Active inference jobs"><Activity size={15} /><span>{snapshot?.activeJobs ?? 0} jobs</span></div>
+            <div title={`Active inference and download jobs: ${jobCount}`}><Activity size={15} /><span>{jobCount} {jobCount === 1 ? "job" : "jobs"}</span></div>
             <div title="Metadata database"><HardDrive size={15} /><span>{snapshot?.databaseReady ? "Database ready" : "Starting"}</span></div>
             <div className="private" title="Normal desktop IPC does not expose a network port"><ShieldCheck size={15} /><span>Private</span></div>
           </div>

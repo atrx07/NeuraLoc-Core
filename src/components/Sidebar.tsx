@@ -63,6 +63,7 @@ function NavGroup({ items, label }: { items: typeof primaryItems; label: string 
 }
 
 export function Sidebar() {
+  const downloading = useAppStore((state) => state.downloads.some((job) => job.state === "queued" || job.state === "downloading"));
   const collapsed = useAppStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
 
@@ -78,7 +79,7 @@ export function Sidebar() {
         <NavGroup items={systemItems} label="System" />
       </nav>
       <div className="sidebar-footer">
-        {!collapsed && <div className="privacy-state"><span className="status-dot" /> Local mode</div>}
+        {!collapsed && <div className="privacy-state"><span className="status-dot" /> {downloading ? "Downloading" : "Local mode"}</div>}
         <button className="icon-button" onClick={toggleSidebar} title={collapsed ? "Expand sidebar" : "Collapse sidebar"} type="button">
           {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>

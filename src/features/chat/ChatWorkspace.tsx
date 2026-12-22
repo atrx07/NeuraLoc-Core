@@ -79,6 +79,7 @@ const AUTO_SCROLL_THRESHOLD_PX = 48;
 
 export function ChatWorkspace() {
   const activeView = useAppStore((state) => state.activeView);
+  const libraryRevision = useAppStore((state) => state.libraryRevision);
   const setActiveView = useAppStore((state) => state.setActiveView);
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [modelFits, setModelFits] = useState<ModelFitEstimate[]>([]);
@@ -209,7 +210,7 @@ export function ChatWorkspace() {
   useEffect(() => {
     const previous = previousView.current;
     previousView.current = activeView;
-    if (activeView !== "chat" || previous === "chat") return;
+    if (activeView !== "chat" || (previous === "chat" && !libraryRevision)) return;
     let cancelled = false;
     void Promise.all([bridge.listModels(), bridge.listModelFitEstimates().catch(() => [])])
       .then(([availableModels, fits]) => {
@@ -229,7 +230,7 @@ export function ChatWorkspace() {
         .catch((caught) => setError(errorMessage(caught, "The prompt library could not be refreshed.")));
     }
     return () => { cancelled = true; };
-  }, [activeView]);
+  }, [activeView, libraryRevision]);
 
   useEffect(() => {
     let disposed = false;

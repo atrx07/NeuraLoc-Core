@@ -1,12 +1,19 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, LoaderCircle, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { bridge } from "../../services/bridge";
+import { useAppStore } from "../../stores/app-store";
+import { DownloadRow } from "./DownloadRow";
 import type { CatalogSnapshot, ModelRecord } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { fitLabel, modelFitTitle } from "../chat/model-selection";
 import { catalogMatch, filterCatalog } from "./catalog";
 
-export function ModelCatalog({ models }: { models: ModelRecord[] }) {
+export function ModelCatalog({ models, downloadsOnly, browse }: {
+  models: ModelRecord[]; downloadsOnly: boolean; browse: () => void;
+}) {
+  const downloads = useAppStore((state) => state.downloads);
+  const downloadError = useAppStore((state) => state.downloadError);
+  const [online, setOnline] = useState(false);
   const [snapshot, setSnapshot] = useState<CatalogSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -18,6 +25,9 @@ export function ModelCatalog({ models }: { models: ModelRecord[] }) {
     let current = true;
     setSnapshot(null);
     setError(null);
+    void bridge.getSettings().then((settings) => {
+      if (current) setOnline(settings.internetAccess);
+    }).catch(() => { if (current) setOnline(false); });
     void bridge.getModelCatalog().then((data) => {
       if (current) setSnapshot(data);
     }).catch((reason) => {
@@ -34,7 +44,20 @@ export function ModelCatalog({ models }: { models: ModelRecord[] }) {
   const { catalog, estimates } = snapshot;
   const matches = filterCatalog(catalog.entries, query, quant);
   const quants = [...new Set(catalog.entries.map((entry) => entry.quantization))];
+  const warning = downloadError && <div className="error-banner" role="alert">{downloadError}</div>;
+  if (downloadsOnly) return <section aria-label="Download history">
+    {warning}
+    {downloads.length ? downloads.map((job) => {
+      const entry = catalog.entries.find((item) => item.id === job.catalogId);
+      return entry ? <DownloadRow key={entry.id} entry={entry} job={job} online={online}
+        installed={catalogMatch(entry, models) === "Installed"} /> :
+        <div className="warning-banner" key={job.catalogId}>{job.catalogId} is no longer in the signed catalog.</div>;
+    }) : <div className="empty-state"><h2>No model downloads</h2>
+      <button className="secondary-button" type="button" onClick={browse}><Search size={15} /> Browse catalog</button>
+    </div>}
+  </section>;
   return <section aria-label="Model catalog">
+    {warning}
     <div className="catalog-filters">
       <span>{!snapshot.demo && <ShieldCheck size={16} />}
         {snapshot.demo ? "Demo" : "Signed catalog"} v{catalog.catalogVersion}</span>
@@ -58,6 +81,7 @@ export function ModelCatalog({ models }: { models: ModelRecord[] }) {
           const fit = estimates.find((item) => item.modelId === entry.id);
           const match = catalogMatch(entry, models);
           const open = expanded === entry.id;
+          const job = downloads.find((item) => item.catalogId === entry.id);
           return <div key={entry.id}>
             <button className="catalog-row" type="button" aria-expanded={open} aria-controls={entry.id}
               onClick={() => setExpanded(open ? null : entry.id)}>
@@ -81,6 +105,8 @@ export function ModelCatalog({ models }: { models: ModelRecord[] }) {
               <dt>Model context</dt><dd>{entry.contextLength.toLocaleString()} tokens</dd>
               {fit && <><dt>CPU estimate</dt><dd>{modelFitTitle(fit)}</dd></>}
             </dl>
+            {!snapshot.demo && (open || (job && job.state !== "completed")) &&
+              <DownloadRow entry={entry} job={job} online={online} installed={match === "Installed"} />}
           </div>;
         })}
       </div>}

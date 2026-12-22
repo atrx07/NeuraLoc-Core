@@ -1,6 +1,23 @@
 import { expect, it } from "vitest";
 import { entries } from "../../../catalog/models.json";
-import { catalogMatch, filterCatalog } from "./catalog";
+import { catalogMatch, downloadAction, filterCatalog, transferring } from "./catalog";
+
+const transfer = { catalogId: entries[0].id, totalBytes: 200, receivedBytes: 120, error: null };
+
+it("only offers pause during a live network transfer", () => {
+  for (const state of ["queued", "downloading", "verifying"] as const) {
+    expect(transferring({ ...transfer, state })).toBe(true);
+    expect(downloadAction({ ...transfer, state }, false)).toBe(state === "verifying" ? null : "Pause");
+  }
+});
+
+it("distinguishes paused and failed downloads from an installed or removed model", () => {
+  expect(downloadAction(undefined, false)).toBe("Download");
+  expect(downloadAction({ ...transfer, state: "paused" }, false)).toBe("Resume");
+  expect(downloadAction({ ...transfer, state: "failed" }, false)).toBe("Retry");
+  expect(downloadAction({ ...transfer, state: "completed" }, true)).toBeNull();
+  expect(downloadAction({ ...transfer, state: "completed" }, false)).toBe("Reinstall");
+});
 
 it("combines catalog search terms with the quantization filter", () => {
   expect(filterCatalog(entries, " QWEN3   Apache ", "Q8_0")).toHaveLength(2);

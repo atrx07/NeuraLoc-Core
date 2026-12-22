@@ -138,6 +138,14 @@ export interface ModelFitEstimate {
   reason: string;
 }
 
+export interface ModelDownload {
+  catalogId: string;
+  totalBytes: number;
+  receivedBytes: number;
+  state: "queued" | "downloading" | "verifying" | "paused" | "failed" | "completed";
+  error: string | null;
+}
+
 export interface CatalogEntry {
   id: string;
   name: string;

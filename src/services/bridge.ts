@@ -19,6 +19,7 @@ import type {
   EventEnvelope,
   HardwareSnapshot,
   ImportModelOutcome,
+  ModelDownload,
   ModelFitEstimate,
   ModelRecord,
   ModelScanProgress,
@@ -364,6 +365,32 @@ export const bridge = {
       kind: "warning",
       okLabel: "Uninstall",
       cancelLabel: "Keep runtime",
+    });
+  },
+
+  async listModelDownloads(): Promise<ModelDownload[]> {
+    return isTauri() ? invoke<ModelDownload[]>("list_model_downloads") : [];
+  },
+
+  async onModelDownload(callback: (progress: ModelDownload) => void): Promise<UnlistenFn> {
+    if (!isTauri()) return () => undefined;
+    return listen<EventEnvelope<ModelDownload>>("download://progress", (event) => callback(event.payload.payload));
+  },
+
+  async startModelDownload(catalogId: string, restart: boolean): Promise<ModelDownload> {
+    if (!isTauri()) throw new Error("Model downloads require the desktop app.");
+    return invoke<ModelDownload>("start_model_download", { catalogId, restart });
+  },
+
+  async pauseModelDownload(catalogId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return invoke<boolean>("pause_model_download", { catalogId });
+  },
+
+  async confirmRestartDownload(name: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return confirm(`Discard the partial download of ${name} and start over?`, {
+      title: "Restart download", kind: "warning", okLabel: "Restart", cancelLabel: "Keep partial",
     });
   },
 

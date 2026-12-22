@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { bridge } from "../../services/bridge";
+import { useAppStore } from "../../stores/app-store";
 import type {
   EnginePackageStatus,
   EngineRuntimeStatus,
@@ -42,6 +43,13 @@ const stateLabels: Record<ModelVerificationState, string> = {
 
 export function ModelManagerView() {
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const downloadsOpen = useAppStore((state) => state.activeView === "downloads");
+  const setView = useAppStore((state) => state.setActiveView);
+  const libraryRevision = useAppStore((state) => state.libraryRevision);
+  function openLibrary(catalog: boolean) {
+    setCatalogOpen(catalog);
+    setView("models");
+  }
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [enginePackages, setEnginePackages] = useState<EnginePackageStatus[]>([]);
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
@@ -86,9 +94,12 @@ export function ModelManagerView() {
 
   useEffect(() => {
     void loadModels();
+  }, [loadModels, libraryRevision]);
+
+  useEffect(() => {
     void loadEnginePackages();
     void loadEngineStatus();
-  }, [loadEnginePackages, loadEngineStatus, loadModels]);
+  }, [loadEnginePackages, loadEngineStatus]);
 
   useEffect(() => {
     let disposed = false;
@@ -358,8 +369,8 @@ export function ModelManagerView() {
   return (
     <div className="library-workspace model-library">
       <div className="section-toolbar">
-        <div><h2>{catalogOpen ? "Model catalog" : "Local model library"}</h2>
-          <p>{catalogOpen ? "Bundled GGUF models for llama.cpp / Windows CPU" : "GGUF files are indexed in place and inspected before any engine can load them."}</p></div>
+        <div><h2>{downloadsOpen ? "Model downloads" : catalogOpen ? "Model catalog" : "Local model library"}</h2>
+          <p>{downloadsOpen || catalogOpen ? "Bundled GGUF models for llama.cpp / Windows CPU" : "GGUF files are indexed in place and inspected before any engine can load them."}</p></div>
         <div className="toolbar-actions">
           <button className="secondary-button" disabled={operation !== null} onClick={() => void scanFolder()} type="button">
             <FolderSearch size={16} /> Scan folder
@@ -371,9 +382,9 @@ export function ModelManagerView() {
       </div>
 
       <div className="tab-row">
-        <button className={!catalogOpen ? "active" : ""} type="button" aria-pressed={!catalogOpen} onClick={() => setCatalogOpen(false)}>Installed</button>
-        <button className={catalogOpen ? "active" : ""} type="button" aria-pressed={catalogOpen} onClick={() => setCatalogOpen(true)}>Catalog</button>
-        <button disabled title="Model downloads are not available yet" type="button">Downloads</button>
+        <button className={!catalogOpen && !downloadsOpen ? "active" : ""} type="button" aria-pressed={!catalogOpen && !downloadsOpen} onClick={() => openLibrary(false)}>Installed</button>
+        <button className={catalogOpen && !downloadsOpen ? "active" : ""} type="button" aria-pressed={catalogOpen && !downloadsOpen} onClick={() => openLibrary(true)}>Catalog</button>
+        <button className={downloadsOpen ? "active" : ""} type="button" aria-pressed={downloadsOpen} onClick={() => setView("downloads")}>Downloads</button>
       </div>
 
       {error && <div className="error-banner"><AlertTriangle size={17} /><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError(null)} type="button"><X size={15} /></button></div>}
@@ -381,7 +392,7 @@ export function ModelManagerView() {
 
       {progress && <ScanProgress progress={progress} onCancel={() => void cancelScan()} />}
 
-      {catalogOpen ? <ModelCatalog models={models} /> : <>
+      {catalogOpen || downloadsOpen ? <ModelCatalog models={models} downloadsOnly={downloadsOpen} browse={() => openLibrary(true)} /> : <>
       {enginePackages.map((packageStatus) => (
         <RuntimePackage
           key={packageStatus.manifest.id}
