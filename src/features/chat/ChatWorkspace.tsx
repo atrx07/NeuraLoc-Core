@@ -5,6 +5,8 @@ import {
   ArrowUp,
   Bot,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Download,
   FileText,
@@ -45,7 +47,8 @@ import {
   conversationMaxOutputTokens,
   generationHistory,
   localMessagesFromConversation,
-  rememberedConversation,
+  readHistoryPage,
+  restoreConversation,
   retryPlan,
   type LocalMessage,
   type LocalMessageState,
@@ -80,8 +83,12 @@ export function ChatWorkspace() {
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [modelFits, setModelFits] = useState<ModelFitEstimate[]>([]);
   const [prompts, setPrompts] = useState<PromptSummary[]>([]);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [conversationSearch, setConversationSearch] = useState("");
+  const [historyRequest, setHistoryRequest] = useState({ query: "", page: 0 });
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof readHistoryPage>> | null>(null);
+  const conversationSearch = historyRequest.query;
+  const conversations = history?.query === conversationSearch ? history.conversations : [];
+  const historyList = useRef<HTMLDivElement | null>(null);
+  const [openedSummary, setOpenedSummary] = useState<ConversationSummary | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
   const [preferredModelId, setPreferredModelId] = useState<string | null>(null);
   const [conversationModelId, setConversationModelId] = useState<string | null>(null);
@@ -115,12 +122,11 @@ export function ChatWorkspace() {
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     try {
-      const [availableModels, fits, status, availablePrompts, savedConversations, settings] = await Promise.all([
+      const [availableModels, fits, status, availablePrompts, settings] = await Promise.all([
         bridge.listModels(),
         bridge.listModelFitEstimates().catch(() => []),
         bridge.getEngineStatus(),
         bridge.listPrompts(),
-        bridge.listConversations(),
         bridge.getSettings().catch(() => null),
       ]);
       if (settings) {
@@ -134,12 +140,10 @@ export function ChatWorkspace() {
       setModels(availableModels);
       setModelFits(fits);
       setPrompts(availablePrompts);
-      setConversations(savedConversations);
-      setHistoryLoading(false);
       setRuntimeStatus(status);
-      const savedConversation = rememberedConversation(savedConversations, readLastConversationId());
-      if (savedConversation) {
-        const detail = await bridge.getConversation(savedConversation.id);
+      const detail = await restoreConversation(readLastConversationId(), bridge.getConversation);
+      if (detail) {
+        setOpenedSummary(conversationSummaryFromDetail(detail));
         setConversationId(detail.conversation.id);
         setMessages(localMessagesFromConversation(detail.messages));
         setMaxOutputTokens(conversationMaxOutputTokens(detail.conversation.generationSettings));
@@ -167,25 +171,44 @@ export function ChatWorkspace() {
     }
   }, []);
 
-  const refreshConversations = useCallback(async (query: string) => {
-    setHistoryLoading(true);
-    try {
-      setConversations(await bridge.listConversations(query));
-    } catch (caught) {
-      setError(errorMessage(caught, "Conversation history could not be refreshed."));
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, []);
+  function refreshConversations() {
+    setHistoryRequest((current) => ({ ...current }));
+  }
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void refreshConversations(conversationSearch), 180);
-    return () => window.clearTimeout(timer);
-  }, [conversationSearch, refreshConversations]);
+    const { query, page } = historyRequest;
+    let cancelled = false;
+    setHistoryLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await readHistoryPage(query, page, bridge.listConversations);
+        if (cancelled) return;
+        if (page > 0 && result.conversations.length === 0) {
+          // Deleting the last match on a page can remove that page entirely.
+          setHistoryRequest({ query, page: page - 1 });
+          return;
+        }
+        setHistory(result);
+      } catch (caught) {
+        if (!cancelled) setError(errorMessage(caught, "Conversation history could not be refreshed."));
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    }, query && page === 0 ? 180 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [historyRequest]);
+
+  useEffect(() => {
+    if (historyList.current) historyList.current.scrollTop = 0;
+    setRenamingConversationId(null);
+  }, [history?.page, history?.query]);
 
   useEffect(() => {
     const previous = previousView.current;
@@ -290,7 +313,8 @@ export function ChatWorkspace() {
   const selectedModel = models.find((model) => model.id === selectedModelId) ?? null;
   const selectedModelFit = selectedModelId ? fitsByModelId.get(selectedModelId) ?? null : null;
   const selectedModelBlocked = isModelFitBlocked(selectedModelFit);
-  const activeConversation = conversations.find((conversation) => conversation.id === conversationId) ?? null;
+  const listedConversation = conversations.find((conversation) => conversation.id === conversationId);
+  const activeConversation = listedConversation ?? (openedSummary?.id === conversationId ? openedSummary : null);
   const runtimeIssue = runtimeBlock(runtimeStatus);
   const runtimeAvailable = !runtimeIssue;
   const modelReady = runtimeAvailable && !modelOperation && !!selectedModel && !modelBlock(selectedModel)
@@ -315,7 +339,7 @@ export function ChatWorkspace() {
       setHistoryOpen(false);
       return;
     }
-    setHistoryLoading(true);
+    setLoading(true);
     setError(null);
     try {
       const detail = await bridge.getConversation(summary.id);
@@ -326,6 +350,7 @@ export function ChatWorkspace() {
             detail.conversation.promptVersion ?? 1,
           )
         : null;
+      setOpenedSummary(conversationSummaryFromDetail(detail));
       setConversationId(detail.conversation.id);
       setMessages(localMessagesFromConversation(detail.messages));
       setMaxOutputTokens(conversationMaxOutputTokens(detail.conversation.generationSettings));
@@ -341,7 +366,7 @@ export function ChatWorkspace() {
     } catch (caught) {
       setError(errorMessage(caught, `${summary.title} could not be opened.`));
     } finally {
-      setHistoryLoading(false);
+      setLoading(false);
     }
   }
 
@@ -359,8 +384,9 @@ export function ChatWorkspace() {
     setError(null);
     try {
       await bridge.renameConversation(summary.id, title);
+      if (summary.id === conversationId) setOpenedSummary({ ...summary, title });
       setRenamingConversationId(null);
-      await refreshConversations(conversationSearch);
+      refreshConversations();
     } catch (caught) {
       setError(errorMessage(caught, "The conversation title could not be updated."));
     }
@@ -370,7 +396,7 @@ export function ChatWorkspace() {
     setError(null);
     try {
       await bridge.setConversationPinned(summary.id, !summary.pinned);
-      await refreshConversations(conversationSearch);
+      refreshConversations();
     } catch (caught) {
       setError(errorMessage(caught, "The conversation pin could not be updated."));
     }
@@ -391,7 +417,7 @@ export function ChatWorkspace() {
         writeLastConversationId(null);
       }
       setRenamingConversationId(null);
-      await refreshConversations(conversationSearch);
+      refreshConversations();
     } catch (caught) {
       setError(errorMessage(caught, "The conversation could not be deleted."));
     }
@@ -585,7 +611,7 @@ export function ChatWorkspace() {
     } finally {
       setActiveJobId(null);
       void bridge.getEngineStatus().then(setRuntimeStatus).catch(() => undefined);
-      void refreshConversations(conversationSearch);
+      refreshConversations();
     }
   }
 
@@ -609,10 +635,7 @@ export function ChatWorkspace() {
     autoScrollToBottom.current = true;
     writeLastConversationId(detail.conversation.id);
     writeLastPromptId(detail.conversation.promptVersionId);
-    setConversations((current) => [
-      conversationSummaryFromDetail(detail),
-      ...current.filter((conversation) => conversation.id !== detail.conversation.id),
-    ]);
+    setOpenedSummary(conversationSummaryFromDetail(detail));
     return branchedMessages;
   }
 
@@ -623,7 +646,7 @@ export function ChatWorkspace() {
     try {
       const detail = await bridge.branchConversation(conversationId, crypto.randomUUID(), messageId);
       activateBranchedConversation(detail);
-      await refreshConversations(conversationSearch);
+      refreshConversations();
     } catch (caught) {
       setError(errorMessage(caught, "The conversation branch could not be created."));
     } finally {
@@ -722,11 +745,11 @@ export function ChatWorkspace() {
 
   return <div className="chat-layout">
     <aside className={`conversation-rail ${historyOpen ? "open" : ""}`}>
-      <button className="new-chat-button" onClick={() => void newConversation()} type="button"><Plus size={17} /> New conversation</button>
-      <div className="rail-search"><Search size={15} /><input aria-label="Search conversations" onChange={(event) => setConversationSearch(event.target.value)} placeholder="Search conversations" value={conversationSearch} /></div>
-      <div className="conversation-list">
-        {messages.length > 0 && !activeConversation && !conversationSearch && <div className="conversation-entry active transient">
-          <button className="conversation-item active" type="button"><span>Current conversation</span><small>{selectedModel?.displayName ?? "Local chat"}{selectedPrompt ? ` / ${selectedPrompt.stableName} v${selectedPrompt.version}` : ""}</small></button>
+      <button className="new-chat-button" disabled={loading} onClick={() => void newConversation()} type="button"><Plus size={17} /> New conversation</button>
+      <div className="rail-search"><Search size={15} /><input aria-label="Search conversations" maxLength={200} onChange={(event) => setHistoryRequest({ query: event.target.value, page: 0 })} placeholder="Search conversations" value={conversationSearch} /></div>
+      <div className="conversation-list" ref={historyList} aria-busy={historyLoading}>
+        {messages.length > 0 && !listedConversation && !conversationSearch && <div className="conversation-entry active transient">
+          <button className="conversation-item active" onClick={() => setHistoryOpen(false)} type="button"><span>{activeConversation?.title ?? "Current conversation"}</span><small>{selectedModel?.displayName ?? activeConversation?.modelName ?? "Local chat"}{selectedPrompt ? ` / ${selectedPrompt.stableName} v${selectedPrompt.version}` : ""}</small></button>
         </div>}
         {conversations.map((summary) => <div className={`conversation-entry ${summary.id === conversationId ? "active" : ""}`} key={summary.id}>
           {renamingConversationId === summary.id
@@ -746,7 +769,7 @@ export function ChatWorkspace() {
                 <button aria-label="Cancel rename" className="conversation-action" onClick={() => setRenamingConversationId(null)} title="Cancel rename" type="button"><X size={13} /></button>
               </div>
             : <>
-                <button className={`conversation-item ${summary.id === conversationId ? "active" : ""}`} disabled={generating} onClick={() => void openConversation(summary)} type="button">
+                <button className={`conversation-item ${summary.id === conversationId ? "active" : ""}`} disabled={loading || generating} onClick={() => void openConversation(summary)} type="button">
                   <span>{summary.title}</span>
                   <small>{summary.sourceConversationId ? "Branch / " : ""}{summary.modelName} / {summary.messageCount.toLocaleString()} messages</small>
                 </button>
@@ -760,10 +783,24 @@ export function ChatWorkspace() {
         </div>)}
         {historyLoading && conversations.length === 0
           ? <div className="conversation-empty"><LoaderCircle className="spin" size={15} /> Loading history</div>
-          : !historyLoading && conversations.length === 0 && messages.length === 0
+          : !historyLoading && conversations.length === 0 && (conversationSearch || messages.length === 0)
             ? <div className="conversation-empty">{conversationSearch ? "No matching conversations" : "No conversations yet"}</div>
             : null}
       </div>
+      {history?.query === conversationSearch && (history.page > 0 || history.hasNext) &&
+        <nav className="history-pages" aria-label="Conversation pages">
+          <button className="conversation-action" type="button" title="Previous page" aria-label="Previous page"
+            disabled={historyLoading || history.page === 0}
+            onClick={() => setHistoryRequest({ query: conversationSearch, page: history.page - 1 })}>
+            <ChevronLeft size={16} />
+          </button>
+          <span aria-live="polite">Page {history.page + 1}</span>
+          <button className="conversation-action" type="button" title="Next page" aria-label="Next page"
+            disabled={historyLoading || !history.hasNext}
+            onClick={() => setHistoryRequest({ query: conversationSearch, page: history.page + 1 })}>
+            <ChevronRight size={16} />
+          </button>
+        </nav>}
     </aside>
     {historyOpen && <button aria-label="Close conversation history" className="conversation-backdrop" onClick={() => setHistoryOpen(false)} type="button" />}
     <div className="chat-workspace">

@@ -587,6 +587,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn pages_filtered_history_with_pins_and_equal_timestamps() {
+        let (service, database, directory) = service();
+        for index in 0..52 {
+            begin(
+                &service,
+                &format!("chat-{index:02}"),
+                &format!("job-{index}"),
+            );
+        }
+        database
+            .connection()
+            .execute(
+                "UPDATE conversations SET updated_at = '2026-07-15T00:00:00Z',
+                 pinned = (id = 'chat-00'),
+                 title = CASE WHEN id = 'chat-51' THEN 'Excluded' ELSE 'Match' END",
+                [],
+            )
+            .unwrap();
+        let page = |offset| {
+            service
+                .list(ListConversationsRequest {
+                    query: Some("match".into()),
+                    limit: Some(51),
+                    offset: Some(offset),
+                })
+                .unwrap()
+        };
+        let first = page(0);
+        let second = page(50);
+        assert_eq!(first.len(), 51);
+        assert_eq!(first[0].id, "chat-00");
+        assert_eq!(first[1].id, "chat-50");
+        assert_eq!(first[49].id, "chat-02");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, first[50].id);
+        assert_eq!(second[0].id, "chat-01");
+        drop(service);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn lists_searches_updates_and_cascade_deletes_conversations() {
         let (service, _database, directory) = service();
         begin(&service, "conversation-4", "job-5");

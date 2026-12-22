@@ -4,7 +4,8 @@ import {
   conversationMaxOutputTokens,
   generationHistory,
   localMessagesFromConversation,
-  rememberedConversation,
+  readHistoryPage,
+  restoreConversation,
   retryPlan,
 } from "./conversation-history";
 
@@ -47,9 +48,43 @@ function message(overrides: Partial<ConversationMessage>): ConversationMessage {
 }
 
 describe("conversation history", () => {
-  it("restores only an available durable conversation", () => {
-    expect(rememberedConversation([summary], "conversation-1")).toEqual(summary);
-    expect(rememberedConversation([summary], "missing")).toBeNull();
+  it("pages filtered summaries without dropping the lookahead or offering an empty next page", async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ ...summary, id: String(i) }));
+    const list = async (query: string, limit: number, offset: number) => {
+      expect(query).toBe("Qwen");
+      expect(limit).toBe(51);
+      return rows.slice(offset, offset + limit);
+    };
+    const first = await readHistoryPage("Qwen", 0, list);
+    const second = await readHistoryPage("Qwen", 1, list);
+    expect(first.hasNext).toBe(true);
+    expect(second.hasNext).toBe(false);
+    expect([...first.conversations, ...second.conversations]).toEqual(rows);
+  });
+
+  it("stops at the native offset bound even when more summaries exist", async () => {
+    const page = await readHistoryPage("", 2000, async (_, limit, offset) => {
+      expect(offset).toBe(100_000);
+      return Array(limit).fill(summary);
+    });
+    expect(page.hasNext).toBe(false);
+  });
+
+  it("restores the last chat by ID independently of the displayed summaries", async () => {
+    const detail = { conversation: { ...summary, id: "older", generationSettings: {} }, messages: [] };
+    expect(await restoreConversation("older", async (id) => {
+      expect(id).toBe("older");
+      return detail;
+    })).toEqual(detail);
+  });
+
+  it("ignores a deleted chat but surfaces storage errors", async () => {
+    expect(await restoreConversation("deleted", async () => {
+      throw { code: "conversation_not_found" };
+    })).toBeNull();
+    await expect(restoreConversation("unavailable", async () => {
+      throw new Error("database unavailable");
+    })).rejects.toThrow("database unavailable");
   });
 
   it("orders stored messages and maps interrupted drafts explicitly", () => {

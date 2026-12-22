@@ -2,6 +2,7 @@ import type {
   ChatMessageInput,
   ChatUsage,
   ContextWindowReport,
+  ConversationDetail,
   ConversationMessage,
   ConversationSummary,
 } from "../../types/domain";
@@ -23,12 +24,36 @@ export interface RetryPlan {
   branchThroughMessageId: string | null;
 }
 
-export function rememberedConversation(
-  conversations: ConversationSummary[],
+const PAGE_SIZE = 50;
+const MAX_OFFSET = 100_000;
+
+export async function readHistoryPage(
+  query: string,
+  page: number,
+  list: (query: string, limit: number, offset: number) => Promise<ConversationSummary[]>,
+) {
+  const offset = page * PAGE_SIZE;
+  // Look ahead one summary without fetching a count or any message bodies.
+  const rows = await list(query, PAGE_SIZE + 1, offset);
+  return {
+    query,
+    page,
+    conversations: rows.slice(0, PAGE_SIZE),
+    hasNext: rows.length > PAGE_SIZE && offset < MAX_OFFSET,
+  };
+}
+
+export async function restoreConversation(
   conversationId: string | null,
-): ConversationSummary | null {
+  get: (id: string) => Promise<ConversationDetail>,
+): Promise<ConversationDetail | null> {
   if (!conversationId) return null;
-  return conversations.find((conversation) => conversation.id === conversationId) ?? null;
+  try {
+    return await get(conversationId);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "conversation_not_found") return null;
+    throw error;
+  }
 }
 
 export function localMessagesFromConversation(messages: ConversationMessage[]): LocalMessage[] {
