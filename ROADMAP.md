@@ -17,7 +17,7 @@ Exit gate: frontend build/tests pass; Rust format, tests, and clippy pass on a R
 
 ## Phase 2: LLM Chat
 
-Status: in progress. Local GGUF indexing, verified CPU runtime lifecycle, bounded streaming/cancellation, authoritative model-tokenized rolling context admission, conservative live CPU fit estimates, Rust-backed model selection for new chats, last successful CPU load timing, and durable conversations are implemented. The searchable history rail lazily restores exact messages/model/prompt bindings and context reports after restart and supports rename, pin, independent branches/retry, bounded Markdown export, and delete. Multi-backend/projector recommendations, model-template options, incremental draft checkpoints, pagination, crash recovery, and OOM recovery remain pending.
+Status: in progress. Local GGUF indexing, verified CPU runtime lifecycle, bounded streaming/cancellation, authoritative model-tokenized rolling context admission, conservative live CPU fit estimates, Rust-backed model selection for new chats, last successful CPU load timing, and durable conversations with partial reply recovery are implemented. The searchable history rail lazily restores exact messages/model/prompt bindings and context reports after restart and supports rename, pin, independent branches/retry, bounded Markdown export, and delete. Multi-backend/projector recommendations, model-template options, pagination, crash recovery, and OOM recovery remain pending.
 
 - llama.cpp adapter, engine package installer, GGUF import/indexing.
 - Streaming chat, cancellation, conversation branches, exports.

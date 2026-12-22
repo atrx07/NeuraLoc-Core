@@ -850,17 +850,15 @@ export function ChatWorkspace() {
           <div className="message-avatar">{message.role === "user" ? <User size={15} /> : <Bot size={15} />}</div>
           <div className="message-body">
             <header><strong>{message.role === "user" ? "You" : selectedModel?.displayName ?? activeConversation?.modelName ?? "Assistant"}</strong></header>
-            {message.content
-              ? <div className="message-content">{message.content}</div>
-              : message.state === "complete"
-                ? <div className="message-terminal error">No response text was returned</div>
-                : message.state === "cancelled"
-                  ? <div className="message-terminal">Generation stopped</div>
-                  : message.state === "interrupted"
-                    ? <div className="message-terminal error">Generation was interrupted before the app closed</div>
-                  : message.state === "error"
-                  ? <div className="message-terminal error">Generation failed</div>
-                  : <div className="message-pending"><LoaderCircle className="spin" size={14} /> Thinking locally</div>}
+            {message.content && <div className="message-content">{message.content}</div>}
+            {!message.content && message.state === "complete" && <div className="message-terminal error">No response text was returned</div>}
+            {!message.content && (message.state === "pending" || message.state === "streaming") &&
+              <div className="message-pending"><LoaderCircle className="spin" size={14} /> Thinking locally</div>}
+            {message.state === "cancelled" && <div className="message-terminal">Generation stopped</div>}
+            {message.state === "error" && <div className="message-terminal error">Generation failed</div>}
+            {message.state === "interrupted" && <div className="message-terminal error">
+              {message.content ? "Generation interrupted. Partial reply recovered." : "Generation interrupted before any text was saved."}
+            </div>}
             {message.state !== "pending" && message.state !== "streaming" && <footer className="message-footer">
               {(message.usage || message.context?.omittedHistoryMessages) && <div className="message-usage">
                 {message.usage && <>

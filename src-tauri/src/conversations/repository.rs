@@ -228,6 +228,28 @@ impl ConversationRepository {
         Ok(())
     }
 
+    pub fn checkpoint_assistant(
+        &self,
+        message_id: &str,
+        job_id: &str,
+        content: &str,
+        now: &str,
+    ) -> AppResult<()> {
+        let json = serialize_content(content)?;
+        let changed = self.database.connection().execute(
+            "UPDATE messages SET content_json = ?3, updated_at = ?4
+             WHERE id = ?1 AND job_id = ?2 AND role = 'assistant' AND state = 'draft'
+               AND length(CAST(content_json AS BLOB)) < length(CAST(?3 AS BLOB))",
+            params![message_id, job_id, json, now],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Conflict(
+                "the assistant draft is stale or closed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn finalize_assistant(
         &self,
         input: FinalizeAssistantInput<'_>,

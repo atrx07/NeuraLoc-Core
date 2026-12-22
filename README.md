@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local-chat checkpoint in progress. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the secure versioned Prompt Library, durable conversation history, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Multi-backend fit recommendations, multi-layer prompt composition, incremental draft checkpoints, and the download catalog remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local-chat checkpoint in progress. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the secure versioned Prompt Library, durable conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Multi-backend fit recommendations, multi-layer prompt composition, history pagination, and the download catalog remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -90,7 +90,7 @@ The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.c
 - If a model is disabled as `Not recommended`, current free RAM after NeuraLoc-Core's system reserve is below its conservative CPU estimate. Close memory-heavy applications or choose a smaller/stronger quantization; the current checkpoint does not silently override the safety gate.
 - If a response is still generating, use the visible stop button. Open `Logs` or the runtime log section in Model Manager if the process reports an error.
 - Before the model reports its admission decision, the context strip may show a `~` approximate preview. The authenticated llama.cpp tokenizer then replaces it with the exact input count and rolling-window kept/omitted totals. If the system prompt plus current user message cannot fit beside the selected output reserve, shorten them or lower maximum output.
-- Native chat turns are transactionally stored in SQLite before generation and finalized with usage/terminal state afterward. The rail supports search, lazy open, rename, pin, branch, provenance-preserving Markdown export, delete, and restart restoration; Retry always generates into a new branch, and an interrupted draft is shown explicitly rather than disappearing.
+- Native chat turns are transactionally stored in SQLite before generation and finalized with usage/terminal state afterward. Chat saves the first streamed text and checkpoints changes after one second or 8 KiB of new output. After an unexpected shutdown, the last saved text appears as interrupted. Unsaved tokens may be lost. The rail supports search, lazy open, rename, pin, branch, provenance-preserving Markdown export, delete, and restart restoration; Retry always generates into a new branch.
 
 ## Browser UI Preview
 

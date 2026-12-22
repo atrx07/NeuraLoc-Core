@@ -10,7 +10,9 @@ use crate::{
         ChatMessage, ChatRole, ContextWindowReport, RollingContextWindow, CONTEXT_SAFETY_TOKENS,
         ROLLING_WINDOW_STRATEGY,
     },
-    conversations::{BeginTurnInput, ConversationMessageState},
+    conversations::{
+        BeginTurnInput, ConversationMessageState, ConversationService, MAX_ASSISTANT_BYTES,
+    },
     engines::traits::{ChatRequest, TokenChunk, Usage},
     errors::{AppError, AppResult, IpcError},
     events::EventEmitter,
@@ -22,6 +24,8 @@ const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_MESSAGE_BYTES: usize = 768 * 1024;
 const TOKEN_BATCH_INTERVAL: Duration = Duration::from_millis(16);
 const TOKEN_BATCH_BYTES: usize = 256;
+const DRAFT_INTERVAL: Duration = Duration::from_secs(1);
+const DRAFT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -175,54 +179,26 @@ pub async fn start_chat_generation(
         AppError::Operation(format!("chat messages could not be encoded: {error}"))
     })?;
     let (sink, receiver) = mpsc::channel(32);
-    let emitter = tauri::async_runtime::spawn(emit_token_batches(
-        app.clone(),
-        Arc::clone(&state.events),
-        request.job_id.clone(),
-        request.conversation_id.clone(),
-        request.message_id.clone(),
+    let mut generated_text = String::new();
+    let delivery = emit_token_batches(
+        &state.conversations,
+        &request,
         receiver,
-    ));
-    let result = state
-        .engines
-        .generate(
-            ChatRequest {
-                job_id: request.job_id.clone(),
-                messages_json,
-                max_output_tokens: request.max_output_tokens,
-            },
-            sink,
-        )
-        .await;
-    let delivery = emitter
-        .await
-        .map_err(|error| AppError::Operation(format!("chat token delivery stopped: {error}")))
-        .and_then(|result| result);
-    let generated_text = match delivery {
-        Ok(content) => content,
-        Err(error) => {
-            let detail = error.to_string();
-            let _ = state.conversations.finalize_assistant(
-                &request.message_id,
-                &request.job_id,
-                "",
-                ConversationMessageState::Failed,
-                None,
-                Some(&detail),
-            );
-            let _ = emit_state(
-                &app,
-                &state.events,
-                &request,
-                ChatGenerationState::Failed,
-                Some(detail),
-            );
-            clear_event_streams(&state.events, &request.job_id);
-            return Err(error.into());
-        }
-    };
+        &mut generated_text,
+        |pending| emit_token_batch(&app, &state.events, &request, pending),
+    );
+    let generation = state.engines.generate(
+        ChatRequest {
+            job_id: request.job_id.clone(),
+            messages_json,
+            max_output_tokens: request.max_output_tokens,
+        },
+        sink,
+    );
+    // Keep the accepted prefix even if token delivery closes the engine's receiver.
+    let (result, delivered) = tokio::join!(generation, delivery);
 
-    match result {
+    match delivered.and(result) {
         Ok(usage) => {
             state.conversations.finalize_assistant(
                 &request.message_id,
@@ -393,51 +369,99 @@ pub async fn cancel_chat_generation(
     Ok(true)
 }
 
+#[derive(Default)]
+struct DraftProgress {
+    last_bytes: usize,
+    last_write: Option<tokio::time::Instant>,
+    write: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl DraftProgress {
+    fn due(&self, bytes: usize, now: tokio::time::Instant) -> bool {
+        bytes > self.last_bytes
+            && self.write.as_ref().is_none_or(|task| task.is_finished())
+            && (bytes - self.last_bytes >= DRAFT_BYTES
+                || self
+                    .last_write
+                    .is_none_or(|last| now.duration_since(last) >= DRAFT_INTERVAL))
+    }
+
+    fn save_if_due(
+        &mut self,
+        conversations: &Arc<ConversationService>,
+        request: &StartChatGenerationRequest,
+        text: &str,
+    ) {
+        let now = tokio::time::Instant::now();
+        if !self.due(text.len(), now) {
+            return;
+        }
+        self.last_bytes = text.len();
+        self.last_write = Some(now);
+        let service = Arc::clone(conversations);
+        let message_id = request.message_id.clone();
+        let job_id = request.job_id.clone();
+        let snapshot = text.to_owned();
+        self.write = Some(tokio::task::spawn_blocking(move || {
+            if let Err(error) = service.checkpoint_assistant(&message_id, &job_id, &snapshot) {
+                tracing::warn!(%error, "assistant draft checkpoint failed");
+            }
+        }));
+    }
+}
+
 async fn emit_token_batches(
-    app: AppHandle,
-    events: Arc<EventEmitter>,
-    job_id: String,
-    conversation_id: String,
-    message_id: String,
+    conversations: &Arc<ConversationService>,
+    request: &StartChatGenerationRequest,
     mut receiver: mpsc::Receiver<TokenChunk>,
-) -> AppResult<String> {
+    complete: &mut String,
+    mut flush: impl FnMut(&mut String) -> AppResult<()>,
+) -> AppResult<()> {
     let mut interval = tokio::time::interval(TOKEN_BATCH_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut pending = String::new();
-    let mut complete = String::new();
+    let mut progress = DraftProgress::default();
     let mut last_sequence = 0_u64;
     loop {
         tokio::select! {
             chunk = receiver.recv() => match chunk {
                 Some(chunk) => {
-                    if chunk.job_id != job_id || chunk.sequence <= last_sequence {
+                    if chunk.job_id != request.job_id || chunk.sequence <= last_sequence {
                         continue;
                     }
                     last_sequence = chunk.sequence;
+                    if chunk.text.contains('\0') || complete.len().saturating_add(chunk.text.len()) > MAX_ASSISTANT_BYTES {
+                        flush(&mut pending)?;
+                        return Err(AppError::Operation("the response exceeded 1 MiB or contained a null byte".into()));
+                    }
                     complete.push_str(&chunk.text);
                     pending.push_str(&chunk.text);
                     if pending.len() >= TOKEN_BATCH_BYTES {
-                        emit_token_batch(&app, &events, &job_id, &conversation_id, &message_id, &mut pending)?;
+                        flush(&mut pending)?;
                     }
                 }
                 None => {
-                    emit_token_batch(&app, &events, &job_id, &conversation_id, &message_id, &mut pending)?;
-                    return Ok(complete);
+                    flush(&mut pending)?;
+                    if let Some(write) = progress.write {
+                        if let Err(error) = write.await {
+                            tracing::warn!(%error, "assistant draft worker stopped");
+                        }
+                    }
+                    return Ok(());
                 }
             },
             _ = interval.tick() => {
-                emit_token_batch(&app, &events, &job_id, &conversation_id, &message_id, &mut pending)?;
+                flush(&mut pending)?;
             }
         }
+        progress.save_if_due(conversations, request, complete);
     }
 }
 
 fn emit_token_batch(
     app: &AppHandle,
     events: &EventEmitter,
-    job_id: &str,
-    conversation_id: &str,
-    message_id: &str,
+    request: &StartChatGenerationRequest,
     pending: &mut String,
 ) -> AppResult<()> {
     if pending.is_empty() {
@@ -447,11 +471,11 @@ fn emit_token_batch(
     events.emit(
         app,
         "chat://token",
-        job_id,
+        &request.job_id,
         ChatTokenBatch {
-            job_id: job_id.into(),
-            conversation_id: conversation_id.into(),
-            message_id: message_id.into(),
+            job_id: request.job_id.clone(),
+            conversation_id: request.conversation_id.clone(),
+            message_id: request.message_id.clone(),
             text,
         },
     )
@@ -577,6 +601,85 @@ mod tests {
             }],
             max_output_tokens: 512,
         }
+    }
+
+    #[test]
+    fn checkpoints_first_text_then_only_changed_drafts_by_time_or_size() {
+        let now = tokio::time::Instant::now();
+        let mut progress = DraftProgress::default();
+        assert!(!progress.due(0, now));
+        assert!(progress.due(1, now));
+        progress.last_write = Some(now);
+        progress.last_bytes = 1;
+        assert!(!progress.due(2, now));
+        assert!(!progress.due(1, now + DRAFT_INTERVAL));
+        assert!(progress.due(2, now + DRAFT_INTERVAL));
+        assert!(progress.due(1 + DRAFT_BYTES, now));
+    }
+
+    #[test]
+    fn streams_only_ordered_job_text_and_saves_before_the_channel_closes() {
+        use crate::conversations::test_support::{begin, service};
+
+        let (service, database, directory) = service();
+        let service = Arc::new(service);
+        begin(&service, "conversation-1", "job-1");
+        let mut request = valid_request();
+        request.message_id = "job-1-assistant".into();
+        let mut complete = String::new();
+        let mut delivered = String::new();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (sink, receiver) = mpsc::channel(4);
+                let stream =
+                    emit_token_batches(&service, &request, receiver, &mut complete, |pending| {
+                        delivered.push_str(&std::mem::take(pending));
+                        Ok(())
+                    });
+                let producer = async {
+                    for (job, sequence, text) in [
+                        ("other", 1, "wrong"),
+                        ("job-1", 1, "first"),
+                        ("job-1", 1, "duplicate"),
+                    ] {
+                        sink.send(TokenChunk {
+                            job_id: job.into(),
+                            sequence,
+                            text: text.into(),
+                        })
+                        .await
+                        .unwrap();
+                    }
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        loop {
+                            let detail = service.get("conversation-1").unwrap();
+                            if detail.messages[1].content == "first" {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    sink.send(TokenChunk {
+                        job_id: "job-1".into(),
+                        sequence: 2,
+                        text: " tail".into(),
+                    })
+                    .await
+                    .unwrap();
+                    drop(sink);
+                };
+                tokio::join!(stream, producer).0.unwrap();
+            });
+        assert_eq!(complete, "first tail");
+        assert_eq!(delivered, complete);
+        drop(service);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

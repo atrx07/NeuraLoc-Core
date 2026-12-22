@@ -66,6 +66,9 @@ describe("conversation history", () => {
     ]);
     expect(restored.map((item) => item.id)).toEqual(["user-1", "assistant-1"]);
     expect(restored[1].state).toBe("interrupted");
+    expect(restored[1].content).toBe("Partial output");
+    expect(generationHistory(restored)).toEqual([{ role: "user", content: "Hello" }]);
+    expect(retryPlan(restored, "assistant-1")).toEqual({ content: "Hello", branchThroughMessageId: null });
     expect(restored[1].terminalReason).toBe("application_restarted");
   });
 

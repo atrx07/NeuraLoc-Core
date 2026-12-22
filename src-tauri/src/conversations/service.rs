@@ -21,7 +21,7 @@ use super::{
 };
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
-const MAX_ASSISTANT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_ASSISTANT_BYTES: usize = 1024 * 1024;
 const MAX_CONVERSATION_EXPORT_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct ConversationService {
@@ -150,6 +150,19 @@ impl ConversationService {
         self.repository.begin_turn(input, &Utc::now().to_rfc3339())
     }
 
+    pub(crate) fn checkpoint_assistant(
+        &self,
+        message_id: &str,
+        job_id: &str,
+        content: &str,
+    ) -> AppResult<()> {
+        validate_id(message_id, "assistant message")?;
+        validate_id(job_id, "chat job")?;
+        validate_assistant_content(content)?;
+        self.repository
+            .checkpoint_assistant(message_id, job_id, content, &Utc::now().to_rfc3339())
+    }
+
     pub(crate) fn finalize_assistant(
         &self,
         message_id: &str,
@@ -161,11 +174,7 @@ impl ConversationService {
     ) -> AppResult<ConversationMessage> {
         validate_id(message_id, "assistant message")?;
         validate_id(job_id, "chat job")?;
-        if content.len() > MAX_ASSISTANT_BYTES || content.contains('\0') {
-            return Err(AppError::InvalidConversation(
-                "assistant content exceeds the 1 MiB persistence limit".into(),
-            ));
-        }
+        validate_assistant_content(content)?;
         if matches!(state, ConversationMessageState::Draft) {
             return Err(AppError::InvalidConversation(
                 "an assistant draft cannot be finalized as another draft".into(),
@@ -186,6 +195,15 @@ impl ConversationService {
             now: &Utc::now().to_rfc3339(),
         })
     }
+}
+
+fn validate_assistant_content(content: &str) -> AppResult<()> {
+    if content.len() > MAX_ASSISTANT_BYTES || content.contains('\0') {
+        return Err(AppError::InvalidConversation(
+            "assistant content must fit within 1 MiB and contain no null bytes".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_context_report(input: &BeginTurnInput<'_>) -> AppResult<()> {
@@ -364,12 +382,12 @@ fn safe_file_stem(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rusqlite::params;
     use uuid::Uuid;
 
-    fn service() -> (ConversationService, Arc<Database>, std::path::PathBuf) {
+    pub(crate) fn service() -> (ConversationService, Arc<Database>, std::path::PathBuf) {
         let directory =
             std::env::temp_dir().join(format!("neuraloc-conversations-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -397,7 +415,7 @@ mod tests {
             .unwrap();
     }
 
-    fn begin(service: &ConversationService, conversation_id: &str, job_id: &str) {
+    pub(crate) fn begin(service: &ConversationService, conversation_id: &str, job_id: &str) {
         let context = context_report(512);
         service
             .begin_turn(BeginTurnInput {
@@ -471,12 +489,28 @@ mod tests {
     fn recovers_abandoned_drafts_after_database_reopen() {
         let (service, database, directory) = service();
         begin(&service, "conversation-2", "job-2");
+        let partial = "Line one\n\t\"partial\" \u{1f30d}";
+        service
+            .checkpoint_assistant("job-2-assistant", "job-2", "Line")
+            .unwrap();
+        service
+            .checkpoint_assistant("job-2-assistant", "job-2", partial)
+            .unwrap();
+        let draft = service.get("conversation-2").unwrap();
+        assert_eq!(draft.messages[1].state, ConversationMessageState::Draft);
+        assert_eq!(draft.messages[1].content, partial);
+        assert!(draft.messages[1].usage.is_none());
         drop(service);
         drop(database);
 
         let reopened = Arc::new(Database::open(&directory.join("test.db")).unwrap());
         let recovered = ConversationService::new(reopened).unwrap();
         let detail = recovered.get("conversation-2").unwrap();
+        assert_eq!(detail.messages[1].content, partial);
+        assert_eq!(detail.messages[1].context, Some(context_report(512)));
+        assert!(recovered
+            .checkpoint_assistant("job-2-assistant", "job-2", "late".repeat(20).as_str())
+            .is_err());
         assert_eq!(
             detail.messages[1].state,
             ConversationMessageState::Interrupted
@@ -487,6 +521,44 @@ mod tests {
         );
         drop(recovered);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn checkpoints_respect_job_ownership_bounds_and_terminal_states() {
+        let (service, database, directory) = service();
+        begin(&service, "conversation", "job");
+        let save = |text: &str| service.checkpoint_assistant("job-assistant", "job", text);
+        assert!(service
+            .checkpoint_assistant("job-assistant", "other", "wrong")
+            .is_err());
+        assert!(save("invalid\0").is_err());
+        assert!(save(&"x".repeat(MAX_ASSISTANT_BYTES + 1)).is_err());
+        save("Partial").unwrap();
+        assert!(save("Part").is_err());
+        assert_eq!(
+            service.get("conversation").unwrap().messages[1].content,
+            "Partial"
+        );
+        service
+            .finalize_assistant(
+                "job-assistant",
+                "job",
+                "Partial reply",
+                ConversationMessageState::Cancelled,
+                None,
+                Some("cancelled_by_user"),
+            )
+            .unwrap();
+        assert!(save("Partial reply with stale tokens").is_err());
+        let detail = service.get("conversation").unwrap();
+        assert_eq!(detail.messages[1].content, "Partial reply");
+        assert_eq!(
+            detail.messages[1].state,
+            ConversationMessageState::Cancelled
+        );
+        drop(service);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
