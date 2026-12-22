@@ -11,7 +11,8 @@ use tokio::sync::{watch, Mutex};
 use crate::{
     engine_packages::{EnginePackageService, EnginePackageState, LLAMA_CPP_CPU_PACKAGE_ID},
     errors::{AppError, AppResult, MEMORY_ERROR},
-    models::{ModelService, VerificationState},
+    hardware::HardwareService,
+    models::{retry_context, smaller_context, ModelRecord, ModelService, VerificationState},
     processes::{EngineLifecycle, ProcessManager},
 };
 
@@ -29,6 +30,7 @@ pub struct StartEngineRequest {
     pub model_id: String,
     pub context_size: Option<u32>,
     pub threads: Option<u16>,
+    pub retry_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +53,7 @@ pub struct EngineRuntimeStatus {
     pub model_name: Option<String>,
     pub backend_version: Option<String>,
     pub context_size: Option<u32>,
+    pub memory_retry_context: Option<u32>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
@@ -75,9 +78,8 @@ pub struct EngineLogBatch {
 
 #[derive(Debug, Clone)]
 struct CurrentModel {
-    id: String,
-    name: String,
-    path: String,
+    record: ModelRecord,
+    threads: Option<u16>,
 }
 
 #[derive(Default)]
@@ -85,6 +87,7 @@ struct Recovery {
     attempts: VecDeque<Instant>,
     pending: Option<(EngineRuntimeStatus, watch::Sender<bool>)>,
     stopped_session: Option<String>,
+    retried_session: Option<String>,
     failure: Option<(String, &'static str)>,
 }
 
@@ -127,12 +130,25 @@ impl EngineRuntimeService {
 
     pub async fn start(&self, request: StartEngineRequest) -> AppResult<EngineRuntimeStatus> {
         let _operation = self.operation.lock().await;
+        if let Some(id) = &request.retry_session_id {
+            let status = self.status().await?;
+            if status.session_id.as_ref() != Some(id)
+                || status.model_id.as_ref() != Some(&request.model_id)
+                || status.memory_retry_context.is_none()
+                || request.context_size.is_some()
+                || request.threads.is_some()
+            {
+                return Err(AppError::Engine(
+                    "This memory retry is no longer available.".into(),
+                ));
+            }
+        }
         self.start_verified(request, None).await
     }
 
     async fn start_verified(
         &self,
-        request: StartEngineRequest,
+        mut request: StartEngineRequest,
         cancel_recovery: Option<watch::Receiver<bool>>,
     ) -> AppResult<EngineRuntimeStatus> {
         if self.has_active_session().await {
@@ -180,17 +196,39 @@ impl EngineRuntimeService {
             })
             .await?;
 
-        let context_size = request
-            .context_size
-            .unwrap_or_else(|| model.cpu_context_size());
+        let context_size = if let Some(id) = request.retry_session_id {
+            request.threads = self
+                .current_model
+                .lock()
+                .await
+                .as_ref()
+                .filter(|old| {
+                    old.record.id == model.id
+                        && old.record.path == model.path
+                        && old.record.file_identity == model.file_identity
+                        && old.record.size_bytes == model.size_bytes
+                        && old.record.modified_at_unix_ms == model.modified_at_unix_ms
+                })
+                .ok_or_else(|| AppError::Engine("The model changed. Load it manually.".into()))?
+                .threads;
+            let reduced = retry_context(&model, &HardwareService::live_memory()).ok_or_else(|| {
+                AppError::Engine("The smaller context could not be confirmed to fit. Free RAM or select a smaller model.".into())
+            })?;
+            // A declined preflight never launches a process. Consume only at launch.
+            self.recovery.lock().await.retried_session = Some(id);
+            reduced
+        } else {
+            request
+                .context_size
+                .unwrap_or_else(|| model.cpu_context_size())
+        };
         let mut options = BTreeMap::from([("context_size".into(), context_size.to_string())]);
         if let Some(threads) = request.threads {
             options.insert("threads".into(), threads.to_string());
         }
         *self.current_model.lock().await = Some(CurrentModel {
-            id: model.id.clone(),
-            name: model.display_name.clone(),
-            path: model.path.clone(),
+            record: model.clone(),
+            threads: request.threads,
         });
         let handle = self
             .adapter
@@ -250,8 +288,8 @@ impl EngineRuntimeService {
                     "Automatic reload paused after two attempts in ten minutes. Load the model manually."
                 };
                 recovery.failure = Some((session_id.into(), reason));
-                crashed.detail = reason.into();
-                return Ok(Some(crashed));
+                drop(recovery);
+                return self.status().await.map(Some);
             }
             crashed.lifecycle = EngineLifecycle::Recovering;
             crashed.detail = "llama.cpp exited unexpectedly. Reloading the verified model.".into();
@@ -260,6 +298,13 @@ impl EngineRuntimeService {
         notify(&crashed);
         let mut reload = request.clone();
         reload.context_size = crashed.context_size;
+        reload.retry_session_id = None;
+        reload.threads = self
+            .current_model
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|m| m.threads);
         let result = self.start_verified(reload, Some(receiver)).await;
         let mut recovery = self.recovery.lock().await;
         let (_, cancellation) = recovery.pending.take().expect("serialized recovery");
@@ -345,6 +390,9 @@ impl EngineRuntimeService {
         }
         let mut status = self.raw_status().await?;
         if let Some(id) = status.session_id.as_deref() {
+            if recovery.retried_session.as_deref() == Some(id) {
+                status.memory_retry_context = None;
+            }
             if recovery.stopped_session.as_deref() == Some(id) && status.lifecycle.is_terminal() {
                 status.lifecycle = EngineLifecycle::Stopped;
                 status.detail = lifecycle_detail(status.lifecycle);
@@ -359,10 +407,18 @@ impl EngineRuntimeService {
     }
 
     async fn raw_status(&self) -> AppResult<EngineRuntimeStatus> {
-        let current_model = self.current_model.lock().await.clone();
         if let Some(snapshot) = self.adapter.snapshot().await {
-            let model =
-                current_model.filter(|model| paths_equal(&model.path, &snapshot.model_path));
+            let current = self.current_model.lock().await;
+            let model = current
+                .as_ref()
+                .map(|m| &m.record)
+                .filter(|model| paths_equal(&model.path, &snapshot.model_path));
+            let memory_retry_context =
+                if snapshot.memory_failure && snapshot.process.state.is_terminal() {
+                    model.and_then(|model| smaller_context(model, snapshot.context_size))
+                } else {
+                    None
+                };
             return Ok(EngineRuntimeStatus {
                 engine_id: "llama.cpp".into(),
                 package_id: LLAMA_CPP_CPU_PACKAGE_ID.into(),
@@ -375,8 +431,9 @@ impl EngineRuntimeService {
                 session_id: Some(snapshot.session_id),
                 process_id: Some(snapshot.process_id),
                 pid: snapshot.process.pid,
-                model_id: model.as_ref().map(|value| value.id.clone()),
-                model_name: model.as_ref().map(|value| value.name.clone()),
+                model_id: model.map(|value| value.id.clone()),
+                model_name: model.map(|value| value.display_name.clone()),
+                memory_retry_context,
                 backend_version: Some(snapshot.backend_version),
                 context_size: Some(snapshot.context_size),
                 started_at: Some(snapshot.process.started_at),
@@ -404,6 +461,7 @@ impl EngineRuntimeService {
             model_name: None,
             backend_version: None,
             context_size: None,
+            memory_retry_context: None,
             started_at: None,
             ended_at: None,
             exit_code: None,
@@ -535,10 +593,13 @@ mod tests {
             .engine_packages
             .stage_test_runtime(Path::new(&executable))
             .unwrap();
-        let request = StartEngineRequest {
-            model_id: state.models.import_model(&model).unwrap().model.id,
-            context_size: Some(1024),
+        let imported = state.models.import_model(&model).unwrap().model;
+        let candidate = smaller_context(&imported, imported.cpu_context_size());
+        let mut request = StartEngineRequest {
+            model_id: imported.id,
+            context_size: None,
             threads: Some(4),
+            retry_session_id: None,
         };
         let engine = &state.engines;
         // Simulate the diagnostic, not real system memory exhaustion.
@@ -564,6 +625,44 @@ mod tests {
         assert!(engine.recovery.lock().await.attempts.is_empty());
         assert_eq!(state.processes.active_count().await, 0);
 
+        assert_eq!(blocked.memory_retry_context, candidate);
+        let mut retry = StartEngineRequest {
+            retry_session_id: Some("unrelated".into()),
+            threads: None,
+            ..request.clone()
+        };
+        assert!(engine.start(retry.clone()).await.is_err());
+        retry.retry_session_id = blocked.session_id;
+        if let Some(context) = candidate {
+            let reduced = engine.start(retry.clone()).await.unwrap();
+            assert_eq!(reduced.context_size, Some(context));
+            assert_eq!(reduced.lifecycle, EngineLifecycle::Ready);
+            assert_eq!(engine.active_generation_count().await, 0);
+            assert_eq!(
+                engine.current_model.lock().await.as_ref().unwrap().threads,
+                Some(4)
+            );
+            let process = reduced.process_id.as_ref().unwrap();
+            state.processes.simulate_crash(process).await;
+            state
+                .processes
+                .inject_test_stderr(process, b"ggml: failed to allocate CPU buffer")
+                .await;
+            let second_oom = engine
+                .recover(reduced.session_id.as_ref().unwrap(), &retry, |_| panic!())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(second_oom.detail, MEMORY_ERROR);
+            assert_eq!(second_oom.memory_retry_context, None);
+            assert!(engine.start(retry.clone()).await.is_err());
+            retry.retry_session_id = second_oom.session_id;
+        }
+        assert!(engine.start(retry).await.is_err());
+        assert!(engine.recovery.lock().await.attempts.is_empty());
+        assert_eq!(state.processes.active_count().await, 0);
+
+        request.context_size = Some(1024);
         let first = engine.start(request.clone()).await.unwrap();
         let id = first.session_id.unwrap();
         let chat = ChatRequest {

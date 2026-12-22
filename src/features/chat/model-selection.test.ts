@@ -7,6 +7,7 @@ import {
   groupChatModels,
   isModelFitBlocked,
   isSelectedModelReady,
+  memoryRetry,
   migrateModelPreference,
   modelFitTitle,
   rememberedChatModelId,
@@ -189,11 +190,22 @@ describe("selected model readiness", () => {
     modelName: "Qwen3 4B",
     backendVersion: "b9986",
     contextSize: 4096,
+    memoryRetryContext: null,
     startedAt: "2026-07-14T00:00:00Z",
     endedAt: null,
     exitCode: null,
     detail: "Ready",
   };
+
+  it("only offers a smaller window for the matching failed session", () => {
+    const failed = { ...status, lifecycle: "crashed" as const, memoryRetryContext: 2048 };
+    expect(memoryRetry("ready", failed)).toEqual({ sessionId: "session", contextSize: 2048 });
+    expect(memoryRetry("other", failed)).toBeNull();
+    expect(memoryRetry("ready", { ...failed, lifecycle: "ready" })).toBeNull();
+    expect(memoryRetry("ready", { ...failed, contextSize: 2048 })).toBeNull();
+    expect(memoryRetry("ready", { ...failed, memoryRetryContext: null })).toBeNull();
+    expect(memoryRetry("ready", { ...failed, sessionId: null })).toBeNull();
+  });
 
   it("explains package failures independently of the last session", () => {
     expect(runtimeBlock(status)).toBeNull();

@@ -34,21 +34,24 @@ export function calculateChatMetrics(
   const windowOutputTokens = latestContextMessage
     ? latestContextMessage.usage?.outputTokens ?? estimateTokenCount(latestContextMessage.content)
     : 0;
-  const contextTokens = latestContext
+  // A report from another capacity describes history, not the new live window.
+  const changedWindow = contextCapacity !== null && latestContext !== null
+    && latestContext.contextCapacity !== contextCapacity;
+  const contextTokens = changedWindow ? null : latestContext
     ? latestContext.inputTokens + windowOutputTokens
     : latestUsage
       ? latestUsage.promptTokens + latestUsage.outputTokens + unmeasuredTokens
       : messages.length > 0 || systemPromptTokens > 0
         ? systemPromptTokens + estimateTokenCount(messages.map((message) => message.content).join("\n"))
         : null;
-  const contextApproximate = latestContextMessage
+  const contextApproximate = !changedWindow && (latestContextMessage
     ? latestContextMessage.usage === null && latestContextMessage.content.length > 0
-    : contextTokens !== null && (latestUsage === null || unmeasuredMessages.length > 0);
+    : contextTokens !== null && (latestUsage === null || unmeasuredMessages.length > 0));
   const outputTokens = latestAssistant
     ? latestAssistant.usage?.outputTokens ?? estimateTokenCount(latestAssistant.content)
     : null;
   const outputApproximate = latestAssistant !== undefined && latestAssistant.usage === null;
-  const effectiveContextCapacity = latestContext?.contextCapacity ?? contextCapacity;
+  const effectiveContextCapacity = contextCapacity ?? latestContext?.contextCapacity ?? null;
   const contextPercent = contextTokens !== null && effectiveContextCapacity
     ? Math.min(100, Math.round((contextTokens / effectiveContextCapacity) * 100))
     : null;

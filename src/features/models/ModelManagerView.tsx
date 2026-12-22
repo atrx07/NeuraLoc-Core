@@ -29,6 +29,7 @@ import type {
   ModelVerificationState,
 } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
+import { MemoryRetryButton } from "./MemoryRetryButton";
 import { modelAdvisory, modelBlock, modelMetadataLabels, runtimeBlock } from "./model-format";
 
 const stateLabels: Record<ModelVerificationState, string> = {
@@ -272,14 +273,14 @@ export function ModelManagerView() {
     }
   }
 
-  async function startModel(model: ModelRecord) {
+  async function startModel(model: ModelRecord, retrySessionId?: string) {
     clearMessages();
     setWorkingModelId(model.id);
     setEngineOperation("start");
     setRuntimeLogs([]);
     setShowRuntimeLogs(false);
     try {
-      const status = await bridge.startEngine(model.id);
+      const status = await bridge.startEngine(model.id, retrySessionId);
       setRuntimeStatus(status);
       setNotice(`${model.displayName} is loaded in llama.cpp ${status.backendVersion ?? ""}.`.trim());
     } catch (caught) {
@@ -348,6 +349,10 @@ export function ModelManagerView() {
     setNotice(null);
   }
 
+  const retryModel = runtimeStatus?.memoryRetryContext && !runtimeBlock(runtimeStatus)
+    ? models.find((model) => model.id === runtimeStatus.modelId && !modelBlock(model))
+    : null;
+
   return (
     <div className="library-workspace model-library">
       <div className="section-toolbar">
@@ -390,6 +395,8 @@ export function ModelManagerView() {
         operation={engineOperation}
         showLogs={showRuntimeLogs}
         status={runtimeStatus}
+        onMemoryRetry={retryModel && !runtimeOperation && !workingModelId
+          ? (id) => void startModel(retryModel, id) : null}
         onHealth={() => void checkRuntimeHealth()}
         onStop={() => void stopRuntime()}
         onToggleLogs={() => void toggleRuntimeLogs()}
@@ -503,6 +510,7 @@ function RuntimeSession({
   logs,
   operation,
   showLogs,
+  onMemoryRetry,
   onHealth,
   onStop,
   onToggleLogs,
@@ -511,11 +519,13 @@ function RuntimeSession({
   logs: string[];
   operation: "start" | "stop" | "health" | null;
   showLogs: boolean;
+  onMemoryRetry: ((id: string) => void) | null;
   onHealth: () => void;
   onStop: () => void;
   onToggleLogs: () => void;
 }) {
   const active = isEngineActive(status);
+  const sessionId = status.sessionId;
   const tone = status.lifecycle === "ready"
     ? "ready"
     : ["crashed", "error"].includes(status.lifecycle)
@@ -539,9 +549,16 @@ function RuntimeSession({
       <span className="runtime-icon"><Activity size={19} /></span>
       <div className="runtime-copy">
         <div><strong>{status.modelName ?? "llama.cpp engine"}</strong><span className={`model-state ${tone}`}>{label}</span></div>
-        <p>{status.backendVersion && !["recovering", "crashed"].includes(status.lifecycle) ? `${status.backendVersion} - CPU` : status.detail}</p>
+        <p>{status.backendVersion && !["recovering", "crashed"].includes(status.lifecycle)
+          ? `${status.backendVersion} - CPU${active && status.contextSize ? ` / ${status.contextSize.toLocaleString()} tokens` : ""}`
+          : status.detail}</p>
       </div>
       <div className="runtime-actions">
+        {sessionId && status.memoryRetryContext && !active && onMemoryRetry && <MemoryRetryButton
+          contextSize={status.memoryRetryContext}
+          disabled={operation !== null}
+          onClick={() => onMemoryRetry(sessionId)}
+        />}
         {status.sessionId && <button className={`icon-button ${showLogs ? "active-control" : ""}`} onClick={onToggleLogs} title="Retained engine logs" type="button"><SquareTerminal size={17} /></button>}
         {status.lifecycle === "ready" && <button className="icon-button" disabled={operation !== null} onClick={onHealth} title="Check engine health" type="button">{operation === "health" ? <LoaderCircle className="spin" size={16} /> : <ShieldCheck size={17} />}</button>}
         {active && <button className="icon-button danger-action" disabled={operation === "stop"} onClick={onStop} title="Stop engine" type="button">{operation === "stop" ? <LoaderCircle className="spin" size={16} /> : <Square size={15} />}</button>}

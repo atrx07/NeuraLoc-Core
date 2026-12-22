@@ -225,6 +225,9 @@ p { color: var(--muted); line-height: 1.55; }
 .composer { min-height: 88px; margin: 0 18px 17px; display: grid; grid-template-columns: 1fr auto; align-items: end; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
 .composer textarea { min-height: 86px; padding: 14px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); }
 .composer-actions { display: flex; gap: 7px; padding: 9px; }
+.chat-load-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.composer:has(.chat-load-actions) { grid-template-columns: minmax(0, 1fr) auto; }
+.composer:has(.chat-load-actions) textarea { min-width: 0; }
 .send-button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 5px; background: var(--accent); color: #071513; }
 .send-button.stop { color: var(--danger); background: rgba(225,111,116,.1); }
 

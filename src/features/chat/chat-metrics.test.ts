@@ -72,12 +72,16 @@ describe("chat metrics", () => {
       omittedHistoryMessages: 6,
       approximate: false,
     };
-    const metrics = calculateChatMetrics([assistant], 8192);
+    const metrics = calculateChatMetrics([assistant], null);
 
     expect(metrics.contextTokens).toBe(2920);
     expect(metrics.contextCapacity).toBe(4096);
     expect(metrics.contextApproximate).toBe(false);
     expect(metrics.contextPercent).toBe(71);
+    expect(calculateChatMetrics([assistant], 2048)).toMatchObject({
+      contextCapacity: 2048, contextTokens: null, contextPercent: null, outputTokens: 120,
+    });
+    expect(assistant.context.contextCapacity).toBe(4096);
   });
 
   it("does not reuse a previous context report while the next turn is pending", () => {

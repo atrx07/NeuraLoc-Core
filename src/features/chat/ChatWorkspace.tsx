@@ -61,12 +61,14 @@ import {
   isEngineActive,
   isModelFitBlocked,
   isSelectedModelReady,
+  memoryRetry,
   migrateModelPreference,
   modelFitTitle,
   rememberedChatModelId,
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
 import { formatBytes } from "../../utils/format";
+import { MemoryRetryButton } from "../models/MemoryRetryButton";
 import { lastLoadLabel, modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
 
 const LAST_PROMPT_KEY = "neuraloc.lastPromptVersionId";
@@ -322,6 +324,10 @@ export function ChatWorkspace() {
   const selectedModel = models.find((model) => model.id === selectedModelId) ?? null;
   const selectedModelFit = selectedModelId ? fitsByModelId.get(selectedModelId) ?? null : null;
   const selectedModelBlocked = isModelFitBlocked(selectedModelFit);
+  const retry = memoryRetry(selectedModelId, runtimeStatus);
+  const activeFit = runtimeActive && runtimeStatus?.modelId === selectedModelId
+    && selectedModelFit?.smallerContext?.contextSize === runtimeStatus?.contextSize
+    ? selectedModelFit?.smallerContext : null;
   const listedConversation = conversations.find((conversation) => conversation.id === conversationId);
   const activeConversation = listedConversation ?? (openedSummary?.id === conversationId ? openedSummary : null);
   const runtimeIssue = runtimeBlock(runtimeStatus);
@@ -332,15 +338,15 @@ export function ChatWorkspace() {
   const chatMetrics = useMemo(
     () => calculateChatMetrics(
       messages,
-      runtimeActive ? runtimeStatus?.contextSize ?? null : null,
+      runtimeActive && runtimeStatus?.modelId === selectedModelId ? runtimeStatus?.contextSize ?? null : null,
       selectedPrompt?.estimatedTokens ?? 0,
     ),
-    [messages, runtimeActive, runtimeStatus?.contextSize, selectedPrompt?.estimatedTokens],
+    [messages, runtimeActive, runtimeStatus?.modelId, selectedModelId, runtimeStatus?.contextSize, selectedPrompt?.estimatedTokens],
   );
-  const latestContext = useMemo(
-    () => [...messages].reverse().find((message) => message.role === "assistant")?.context ?? null,
-    [messages],
-  );
+  const latestContext = useMemo(() => {
+    const report = [...messages].reverse().find((message) => message.role === "assistant")?.context;
+    return report?.contextCapacity === chatMetrics.contextCapacity ? report : null;
+  }, [messages, chatMetrics.contextCapacity]);
 
   async function openConversation(summary: ConversationSummary) {
     if (activeJobId) return;
@@ -503,19 +509,24 @@ export function ChatWorkspace() {
     }
   }
 
-  async function loadModel(model: ModelRecord) {
+  async function loadModel(model: ModelRecord, retrySessionId?: string) {
     setError(null);
     const issue = modelBlock(model) ?? runtimeIssue;
     if (issue) {
       setError(issue);
       return;
     }
-    if (isModelFitBlocked(fitsByModelId.get(model.id))) {
+    if (!retrySessionId && isModelFitBlocked(fitsByModelId.get(model.id))) {
       setError(`${model.displayName} is currently over the conservative CPU memory budget. Free RAM or choose a smaller model.`);
       return;
     }
     setModelOperation("load");
     try {
+      if (retrySessionId) {
+        // Never stop a newer session or downgrade a stale retry to a normal load.
+        setRuntimeStatus(await bridge.startEngine(model.id, retrySessionId));
+        return;
+      }
       let status = await bridge.getEngineStatus();
       setRuntimeStatus(status);
       if (status.lifecycle === "ready" && status.modelId === model.id) return;
@@ -736,16 +747,23 @@ export function ChatWorkspace() {
   const statusCopy = selectionIssue ?? runtimeIssue ?? chatStatus(runtimeStatus, selectedModel);
   const loadBlock = selectionIssue ?? runtimeIssue ?? (selectedModelBlocked ? "Memory budget exceeded" : null);
   const loadButton = selectedModel && !modelReady && !generating && (
-    <button
-      className="primary-button"
-      disabled={recovering || modelOperation !== null || !!loadBlock}
-      onClick={() => void loadModel(selectedModel)}
-      title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? lastLoad ?? "Load model"}
-      type="button"
-    >
-      {recovering || modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
-      {recovering ? "Recovering" : loadBlock ?? "Load model"}
-    </button>
+    <div className="chat-load-actions">
+      {retry && !selectionIssue && !runtimeIssue && <MemoryRetryButton
+        contextSize={retry.contextSize}
+        disabled={loading || modelOperation !== null}
+        onClick={() => void loadModel(selectedModel, retry.sessionId)}
+      />}
+      <button
+        className="primary-button"
+        disabled={recovering || modelOperation !== null || !!loadBlock}
+        onClick={() => void loadModel(selectedModel)}
+        title={selectedModelBlocked ? selectedModelFit?.reason : loadBlock ?? lastLoad ?? "Load model"}
+        type="button"
+      >
+        {recovering || modelOperation === "load" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
+        {recovering ? "Recovering" : loadBlock ?? "Load model"}
+      </button>
+    </div>
   );
   const composerPlaceholder = modelReady
     ? `Message ${selectedModel?.displayName ?? "local model"}`
@@ -856,11 +874,11 @@ export function ChatWorkspace() {
           <option value="manage">Manage prompt library...</option>
         </select></label>
         {selectedModelFit && <div
-          className={`chat-model-fit ${selectedModelFit.fit}`}
+          className={`chat-model-fit ${activeFit?.fit ?? selectedModelFit.fit}`}
           title={modelFitTitle(selectedModelFit)}
         >
           <MemoryStick size={14} />
-          <span><strong>{fitLabel(selectedModelFit.fit)}</strong><small>{formatBytes(selectedModelFit.estimatedRamBytes)} RAM</small></span>
+          <span><strong>{activeFit ? `${activeFit.contextSize.toLocaleString()} tokens` : fitLabel(selectedModelFit.fit)}</strong><small>{formatBytes((activeFit ?? selectedModelFit).estimatedRamBytes)} RAM</small></span>
         </div>}
         <div className={`chat-runtime-state ${runtimeStatus?.lifecycle ?? "installed"}`} title={recovering || runtimeStatus?.lifecycle === "crashed" ? runtimeStatus.detail : lastLoad ?? statusCopy}>
           {recovering || modelOperation === "load" || loading ? <LoaderCircle className="spin" size={14} /> : <span />}

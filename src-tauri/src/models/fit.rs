@@ -1,5 +1,5 @@
 use crate::{
-    hardware::HardwareSnapshot,
+    hardware::{HardwareSnapshot, MemoryInfo},
     scheduler::resource_policy::{FitLabel, ResourceEstimate, ResourcePolicy},
 };
 
@@ -55,6 +55,27 @@ pub(crate) fn estimate_cpu_fit(
     model: &ModelRecord,
     hardware: &HardwareSnapshot,
 ) -> ModelFitEstimate {
+    cpu_fit(model, &hardware.memory)
+}
+
+pub(crate) fn smaller_context(model: &ModelRecord, failed_context: u32) -> Option<u32> {
+    let width = kv_bytes_per_token(model.gguf_metadata.as_ref()?)?;
+    (failed_context == model.cpu_context_size()
+        && cache_bytes(width, SMALLER_CONTEXT) < cache_bytes(width, failed_context))
+    .then_some(SMALLER_CONTEXT)
+}
+
+pub(crate) fn retry_context(model: &ModelRecord, memory: &MemoryInfo) -> Option<u32> {
+    if memory.total_bytes == 0 || memory.available_bytes > memory.total_bytes {
+        return None;
+    }
+    cpu_fit(model, memory)
+        .smaller_context
+        .filter(|candidate| candidate.fit != FitLabel::NotRecommended)
+        .map(|candidate| candidate.context_size)
+}
+
+fn cpu_fit(model: &ModelRecord, memory: &MemoryInfo) -> ModelFitEstimate {
     let metadata = model.gguf_metadata.as_ref();
     let context_size = model.cpu_context_size();
     let explicit = metadata.and_then(kv_bytes_per_token);
@@ -73,7 +94,7 @@ pub(crate) fn estimate_cpu_fit(
     let runtime_overhead_bytes = (model.size_bytes / 10).max(512 * MIB);
     let fixed_bytes = model.size_bytes.saturating_add(runtime_overhead_bytes);
     let estimated_ram_bytes = fixed_bytes.saturating_add(kv_cache_bytes);
-    let reserved_ram_bytes = (hardware.memory.total_bytes / 10).max(MIN_RAM_RESERVE_BYTES);
+    let reserved_ram_bytes = (memory.total_bytes / 10).max(MIN_RAM_RESERVE_BYTES);
     let policy = ResourcePolicy {
         ram_reserve_bytes: reserved_ram_bytes,
         vram_reserve_bytes: 0,
@@ -84,7 +105,7 @@ pub(crate) fn estimate_cpu_fit(
                 required_ram_bytes,
                 required_vram_bytes: 0,
             },
-            hardware.memory.available_bytes,
+            memory.available_bytes,
             0,
         )
     };
@@ -99,10 +120,7 @@ pub(crate) fn estimate_cpu_fit(
                 fit: classify(reduced),
             })
         });
-    let usable_ram = hardware
-        .memory
-        .available_bytes
-        .saturating_sub(reserved_ram_bytes);
+    let usable_ram = memory.available_bytes.saturating_sub(reserved_ram_bytes);
     let headroom_bytes = usable_ram.saturating_sub(estimated_ram_bytes);
     let fit_reason = match fit {
         FitLabel::Excellent => "At least 30% estimated RAM headroom on the verified CPU route.",
@@ -128,7 +146,7 @@ pub(crate) fn estimate_cpu_fit(
         confidence,
         context_size,
         estimated_ram_bytes,
-        available_ram_bytes: hardware.memory.available_bytes,
+        available_ram_bytes: memory.available_bytes,
         reserved_ram_bytes,
         weight_bytes: model.size_bytes,
         kv_cache_bytes,
@@ -206,6 +224,22 @@ mod tests {
             has_chat_template: true,
             metadata_bytes: 100,
             metadata_preview: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn memory_retry_requires_a_real_reduction_and_a_valid_live_budget() {
+        let mut metadata = qwen_metadata();
+        let plenty = hardware(16, 10).memory;
+        assert_eq!(retry_context(&model(Some(metadata.clone())), &plenty), None);
+        metadata.metadata_preview = attention_preview();
+        let model = model(Some(metadata));
+        assert_eq!(smaller_context(&model, 4096), Some(2048));
+        assert_eq!(smaller_context(&model, 2048), None);
+        assert_eq!(smaller_context(&model, 1024), None);
+        assert_eq!(retry_context(&model, &plenty), Some(2048));
+        for memory in [hardware(16, 4), hardware(0, 0), hardware(8, 10)] {
+            assert_eq!(retry_context(&model, &memory.memory), None);
         }
     }
 

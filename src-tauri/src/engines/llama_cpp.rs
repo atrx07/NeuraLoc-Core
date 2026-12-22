@@ -70,6 +70,7 @@ pub(crate) struct LlamaCppSnapshot {
     pub model_path: PathBuf,
     pub backend_version: String,
     pub context_size: u32,
+    pub memory_failure: bool,
     pub process: ProcessSummary,
 }
 
@@ -136,6 +137,7 @@ impl LlamaCppEngine {
             model_path: session.model_path,
             backend_version: session.backend_version,
             context_size: session.context_size,
+            memory_failure: session.memory_failure.load(Ordering::Relaxed),
             process,
         })
     }
@@ -170,8 +172,10 @@ impl LlamaCppEngine {
         if session.session_id != session_id {
             return false;
         }
+        if memory_failure_in_logs(&self.processes.logs(&session.process_id).await) {
+            session.memory_failure.store(true, Ordering::Relaxed);
+        }
         session.memory_failure.load(Ordering::Relaxed)
-            || memory_failure_in_logs(&self.processes.logs(&session.process_id).await)
     }
 
     async fn wait_until_ready(&self, session: &ActiveSession) -> AppResult<()> {
@@ -511,6 +515,7 @@ impl InferenceEngine for LlamaCppEngine {
                 .await
             {
                 if memory_failure_in_logs(&self.processes.logs(&process_id).await) {
+                    session.memory_failure.store(true, Ordering::Relaxed);
                     return Err(AppError::EngineOutOfMemory);
                 }
                 return Err(error);
@@ -548,7 +553,11 @@ impl InferenceEngine for LlamaCppEngine {
                         .processes
                         .stop_with_grace(&process_id, Duration::from_millis(250))
                         .await;
-                    if !matches!(error, AppError::Cancelled(_)) && memory_failure_in_logs(&logs) {
+                    if matches!(error, AppError::EngineOutOfMemory)
+                        || (!matches!(error, AppError::Cancelled(_))
+                            && memory_failure_in_logs(&logs))
+                    {
+                        session.memory_failure.store(true, Ordering::Relaxed);
                         return Err(AppError::EngineOutOfMemory);
                     }
                     if bind_failed && !matches!(error, AppError::Cancelled(_)) {

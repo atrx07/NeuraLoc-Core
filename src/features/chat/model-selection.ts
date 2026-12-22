@@ -82,6 +82,13 @@ export function isModelFitBlocked(estimate: ModelFitEstimate | null | undefined)
   return estimate?.fit === "not_recommended";
 }
 
+export function memoryRetry(selectedId: string | null, status: EngineRuntimeStatus | null) {
+  if (!selectedId || status?.modelId !== selectedId || !status.sessionId
+    || !status.memoryRetryContext || !status.contextSize
+    || status.memoryRetryContext >= status.contextSize || isEngineActive(status)) return null;
+  return { sessionId: status.sessionId, contextSize: status.memoryRetryContext };
+}
+
 export function rememberedChatModelId(
   models: ModelRecord[],
   activeModelId: string | null,

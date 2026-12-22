@@ -249,6 +249,7 @@ export interface EngineRuntimeStatus {
   modelName: string | null;
   backendVersion: string | null;
   contextSize: number | null;
+  memoryRetryContext: number | null;
   startedAt: string | null;
   endedAt: string | null;
   exitCode: number | null;

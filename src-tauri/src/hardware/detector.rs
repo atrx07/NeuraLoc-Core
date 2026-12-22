@@ -16,6 +16,15 @@ pub struct HardwareService {
 }
 
 impl HardwareService {
+    pub fn live_memory() -> MemoryInfo {
+        let mut system = System::new();
+        system.refresh_memory();
+        MemoryInfo {
+            total_bytes: system.total_memory(),
+            available_bytes: system.available_memory(),
+        }
+    }
+
     pub fn new(processes: Arc<ProcessManager>) -> Self {
         Self {
             processes,

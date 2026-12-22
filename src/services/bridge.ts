@@ -193,10 +193,10 @@ export const bridge = {
     return invoke<EngineHealth>("get_engine_health");
   },
 
-  async startEngine(modelId: string): Promise<EngineRuntimeStatus> {
+  async startEngine(modelId: string, retrySessionId: string | null = null): Promise<EngineRuntimeStatus> {
     if (!isTauri()) throw new Error("Local model loading is available in the desktop app.");
     return invoke<EngineRuntimeStatus>("start_engine", {
-      request: { modelId, contextSize: null, threads: null },
+      request: { modelId, contextSize: null, threads: null, retrySessionId },
     });
   },
 
@@ -617,6 +617,7 @@ function demoEngineStatus(): EngineRuntimeStatus {
     modelName: null,
     backendVersion: null,
     contextSize: null,
+    memoryRetryContext: null,
     startedAt: null,
     endedAt: null,
     exitCode: null,
