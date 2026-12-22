@@ -4,6 +4,86 @@ use std::{fs, io::Write, net::TcpListener};
 
 const ID: &str = "qwen3-0-6b-q8-0";
 
+#[tokio::test]
+#[ignore = "downloads 640 MB from the signed Qwen3 catalog entry into a temporary library"]
+async fn resumes_and_indexes_live_qwen() {
+    use crate::{models::VerificationState, settings::SettingsPatch};
+
+    let dir = Fixture::new();
+    let job = Transfer::new(&dir.0, catalog::asset(ID).unwrap()).unwrap();
+    assert_eq!(job.entry.size_bytes, 639_446_688);
+    let offset = {
+        let (downloads, models) = dir.open();
+        let settings = SettingsService::load(downloads.repository.0.clone()).unwrap();
+        settings
+            .update(SettingsPatch {
+                internet_access: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        let paused = downloads
+            .start(ID, false, &settings, models.clone(), |p| {
+                if p.state == "downloading" && p.received_bytes > 0 {
+                    assert!(downloads.pause(Some(ID)));
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(paused.state, "paused", "{:?}", paused.error);
+        assert!((1..job.entry.size_bytes).contains(&paused.received_bytes));
+        assert_eq!(job.partial.metadata().unwrap().len(), paused.received_bytes);
+        assert!(downloads
+            .repository
+            .previous(&job)
+            .unwrap()
+            .flatten()
+            .is_some());
+        assert!(!job.destination.exists() && models.list().unwrap().is_empty());
+        eprintln!(
+            "Paused after {} bytes. Reopening the test database.",
+            paused.received_bytes
+        );
+        paused.received_bytes
+    };
+
+    {
+        let (downloads, models) = dir.open();
+        let settings = SettingsService::load(downloads.repository.0.clone()).unwrap();
+        assert_eq!(downloads.list().unwrap()[0].state, "paused");
+        let result = downloads
+            .start(ID, false, &settings, models, |p| {
+                if p.state == "queued" {
+                    assert_eq!(p.received_bytes, offset);
+                }
+                eprintln!("{}: {} / {}", p.state, p.received_bytes, p.total_bytes);
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.state, "completed", "{:?}", result.error);
+        assert_eq!(result.received_bytes, job.entry.size_bytes);
+    }
+
+    let (downloads, models) = dir.open();
+    assert_eq!(downloads.list().unwrap()[0].state, "completed");
+    assert!(!job.partial.exists());
+    assert_eq!(
+        job.destination.metadata().unwrap().len(),
+        job.entry.size_bytes
+    );
+    let records = models.list().unwrap();
+    assert_eq!(records.len(), 1);
+    let model = &records[0];
+    assert_eq!(model.verification_state, VerificationState::Ready);
+    assert_eq!(model.sha256.as_ref(), Some(&job.entry.sha256));
+    assert_eq!(model.size_bytes, job.entry.size_bytes);
+    assert_eq!(model.chat_role.load_block(), None);
+    assert_eq!(model.family.as_deref(), Some("qwen3"));
+    drop((downloads, models));
+    let root = dir.0.clone();
+    drop(dir);
+    assert!(!root.exists(), "temporary library cleanup failed");
+}
+
 struct Fixture(PathBuf);
 
 impl Fixture {

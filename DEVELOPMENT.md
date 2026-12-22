@@ -39,6 +39,12 @@ The networked package integration remains opt-in and downloads only the pinned o
 cargo test --manifest-path src-tauri/Cargo.toml engine_packages::service::tests::installs_verifies_and_uninstalls_the_pinned_package -- --ignored --exact
 ```
 
+The live catalog test is opt-in. It uses about 640 MB of bandwidth and requires an additional 512 MiB disk reserve on the temporary drive. It enables Internet access only in a temporary database, pauses Qwen3 0.6B, reopens the services, resumes via the real CDN, checks the persisted GGUF record and removes its temporary library. Do not run on a metered connection without approval.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib models::downloads::tests::resumes_and_indexes_live_qwen -- --ignored --exact --nocapture
+```
+
 Real-model load/count/stream/cancel/stop validation is also opt-in. It uses existing local files, never modifies the selected GGUF, verifies the authenticated chat-token-count route before inference, and leaves no server running:
 
 ```powershell
