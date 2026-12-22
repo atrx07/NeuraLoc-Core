@@ -9,6 +9,10 @@ use crate::{
 };
 
 use super::types::{ChatRole, GgufMetadata, ModelRecord, VerificationState};
+use super::{
+    image::{ImageCheckpoint, Inspection},
+    path_grants::GrantedModelFile,
+};
 
 const MODEL_COLUMNS: &str = "
     id, kind, display_name, family, format, path, size_bytes, sha256,
@@ -27,10 +31,116 @@ impl ModelRepository {
         Self { database }
     }
 
+    pub fn images(&self) -> AppResult<Vec<ImageCheckpoint>> {
+        let db = self.database.connection();
+        let mut query = db.prepare(
+            "SELECT id,display_name,path,size_bytes,family,json_extract(compatibility_json,'$.tensorCount'),
+                    verification_state,verification_error
+             FROM models WHERE kind='image' AND format='safetensors'
+             ORDER BY display_name COLLATE NOCASE,id")?;
+        let rows = query.query_map([], |row| {
+            Ok(ImageCheckpoint {
+                id: row.get(0)?,
+                display_name: row.get(1)?,
+                path: row.get(2)?,
+                size_bytes: row.get(3)?,
+                family: row.get(4)?,
+                tensor_count: row.get(5)?,
+                verification_state: VerificationState::parse(&row.get::<_, String>(6)?)
+                    .unwrap_or(VerificationState::Invalid),
+                verification_error: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn image_path(&self, id: &str) -> AppResult<String> {
+        self.database
+            .connection()
+            .query_row(
+                "SELECT path FROM models WHERE id=?1 AND kind='image' AND format='safetensors'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::ModelNotFound(id.into()))
+    }
+
+    pub fn image_id(&self, file: &GrantedModelFile) -> AppResult<Option<String>> {
+        Ok(self
+            .database
+            .connection()
+            .query_row(
+                "SELECT id FROM models WHERE kind='image' AND format='safetensors'
+             AND (path=?1 OR file_identity=?2) ORDER BY path=?1 DESC LIMIT 1",
+                params![file.canonical_path.to_string_lossy(), file.file_identity],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn save_image(
+        &self,
+        file: &GrantedModelFile,
+        inspection: Inspection,
+        expected_id: Option<&str>,
+    ) -> AppResult<String> {
+        let db = self.database.connection();
+        let path = file.canonical_path.to_string_lossy();
+        let now = chrono::Utc::now().to_rfc3339();
+        let id = expected_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        // Only update an existing image at the same path. A recheck cannot recreate a removed row.
+        let saved = db.query_row(
+            "INSERT INTO models(id,kind,display_name,family,format,path,size_bytes,compatibility_json,
+             imported_at,last_verified_at,verification_state,modified_at_unix_ms,file_identity)
+             SELECT ?1,'image',?2,?3,'safetensors',?4,?5,json_object('tensorCount',?6),
+                    ?7,?7,'ready',?8,?9
+             WHERE ?10 IS NULL OR EXISTS(SELECT 1 FROM models WHERE id=?10 AND path=?4 AND kind='image')
+             ON CONFLICT(path) DO UPDATE SET family=excluded.family,size_bytes=excluded.size_bytes,
+                compatibility_json=excluded.compatibility_json,last_verified_at=excluded.last_verified_at,
+                verification_state='ready',verification_error=NULL,sha256=NULL,
+                modified_at_unix_ms=excluded.modified_at_unix_ms,file_identity=excluded.file_identity
+             WHERE models.kind='image' AND models.format='safetensors'
+             RETURNING id",
+            params![
+                id, file.display_name, inspection.family, path, file.size_bytes,
+                inspection.tensor_count, now, file.modified_at_unix_ms, file.file_identity, expected_id
+            ],
+            |row| row.get(0),
+        ).optional()?;
+        saved.ok_or_else(|| AppError::Conflict("The image record was changed or removed.".into()))
+    }
+
+    pub fn mark_image_error(
+        &self,
+        id: &str,
+        state: VerificationState,
+        error: &str,
+    ) -> AppResult<()> {
+        self.database.connection().execute(
+            "UPDATE models SET verification_state=?2,verification_error=?3,last_verified_at=?4,sha256=NULL
+             WHERE id=?1 AND kind='image' AND format='safetensors'",
+            params![id,state.as_str(),error,chrono::Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+
+    pub fn remove_image(&self, id: &str) -> AppResult<()> {
+        if self.database.connection().execute(
+            "DELETE FROM models WHERE id=?1 AND kind='image' AND format='safetensors'",
+            [id],
+        )? == 0
+        {
+            return Err(AppError::ModelNotFound(id.into()));
+        }
+        Ok(())
+    }
+
     pub fn list(&self) -> AppResult<Vec<ModelRecord>> {
         let connection = self.database.connection();
         let mut statement = connection.prepare(&format!(
-            "SELECT {MODEL_COLUMNS} FROM models ORDER BY display_name COLLATE NOCASE, imported_at"
+            "SELECT {MODEL_COLUMNS} FROM models WHERE kind = 'llm' ORDER BY display_name COLLATE NOCASE, imported_at"
         ))?;
         let stored = statement
             .query_map([], StoredModel::from_row)?
@@ -42,7 +152,7 @@ impl ModelRepository {
         let connection = self.database.connection();
         let stored = connection
             .query_row(
-                &format!("SELECT {MODEL_COLUMNS} FROM models WHERE id = ?1"),
+                &format!("SELECT {MODEL_COLUMNS} FROM models WHERE id = ?1 AND kind = 'llm'"),
                 [model_id],
                 StoredModel::from_row,
             )
@@ -61,7 +171,7 @@ impl ModelRepository {
             .query_row(
                 &format!(
                     "SELECT {MODEL_COLUMNS} FROM models
-                     WHERE path = ?1 OR (?2 IS NOT NULL AND file_identity = ?2)
+                     WHERE kind = 'llm' AND (path = ?1 OR (?2 IS NOT NULL AND file_identity = ?2))
                      LIMIT 1"
                 ),
                 params![path.as_ref(), file_identity],
@@ -133,7 +243,7 @@ impl ModelRepository {
                       OR file_identity IS NOT ?11
                  THEN json_remove(compatibility_json, '$.cpuLoad')
                  ELSE compatibility_json END
-             WHERE id = ?1",
+             WHERE id = ?1 AND kind = 'llm'",
             params![
                 model.id,
                 model.path,
@@ -160,7 +270,7 @@ impl ModelRepository {
         self.database.connection().execute(
             "UPDATE models SET compatibility_json = json_set(compatibility_json, '$.cpuLoad',
                json_object('packageId', ?1, 'contextSize', ?2, 'elapsedMs', ?3))
-             WHERE id = ?4 AND verification_state = 'ready' AND size_bytes = ?5
+             WHERE id = ?4 AND kind = 'llm' AND verification_state = 'ready' AND size_bytes = ?5
                AND modified_at_unix_ms = ?6 AND file_identity IS ?7",
             params![
                 LLAMA_CPP_CPU_PACKAGE_ID,
@@ -177,7 +287,10 @@ impl ModelRepository {
 
     pub fn remove_record(&self, model_id: &str) -> AppResult<bool> {
         let connection = self.database.connection();
-        Ok(connection.execute("DELETE FROM models WHERE id = ?1", [model_id])? > 0)
+        Ok(connection.execute(
+            "DELETE FROM models WHERE id = ?1 AND kind = 'llm'",
+            [model_id],
+        )? > 0)
     }
 }
 

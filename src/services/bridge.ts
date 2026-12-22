@@ -18,6 +18,7 @@ import type {
   EngineRuntimeStatus,
   EventEnvelope,
   HardwareSnapshot,
+  ImageCheckpoint,
   ImportModelOutcome,
   ModelDownload,
   ModelFitEstimate,
@@ -122,6 +123,34 @@ export const bridge = {
     if (isTauri()) return invoke<AppSettings>("update_settings", { patch });
     demoSettings = { ...demoSettings, ...patch };
     return { ...demoSettings };
+  },
+
+  async listImageCheckpoints(): Promise<ImageCheckpoint[]> {
+    return isTauri() ? invoke<ImageCheckpoint[]>("list_image_checkpoints") : [];
+  },
+
+  async importImageCheckpoint(): Promise<string | null> {
+    if (!isTauri()) throw new Error("Image checkpoint import requires the desktop app.");
+    const path = await open({
+      title: "Import an image checkpoint",
+      multiple: false,
+      filters: [{ name: "Stable Diffusion checkpoint", extensions: ["safetensors"] }],
+    });
+    if (!path) return null;
+    return invoke<string>("import_image_checkpoint", { request: { path } });
+  },
+
+  async recheckImageCheckpoint(modelId: string): Promise<void> {
+    return invoke<void>("recheck_image_checkpoint", { request: { modelId } });
+  },
+
+  async removeImageCheckpoint(model: ImageCheckpoint): Promise<boolean> {
+    const confirmed = await confirm(`Remove ${model.displayName} from Images? The file will stay on disk.`, {
+      title: "Remove checkpoint record", kind: "warning", okLabel: "Remove record", cancelLabel: "Keep",
+    });
+    if (!confirmed) return false;
+    await invoke<void>("remove_image_checkpoint", { request: { modelId: model.id } });
+    return true;
   },
 
   async chooseModelFile(): Promise<string | null> {

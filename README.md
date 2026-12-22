@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local-chat checkpoint in progress. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local chat and image checkpoint indexing. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -94,6 +94,12 @@ The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.c
 - If an already loaded llama.cpp server exits unexpectedly, Chat tries to reload the same model and settings. Stop cancels the reload. Automatic attempts are limited to two per ten minutes across the running app. A detected out-of-memory crash skips automatic reload. A failed reload or exhausted limit also requires manual loading. Interrupted prompts are never resent automatically. Use Retry after the model is ready.
 - After a memory error, eligible models offer **Load at 2,048 tokens** in Chat and Model Manager once stopped. If the server is still ready, unload it first. This checks free RAM again and starts a smaller window once, without changing the default or resending your prompt. Older turns may no longer fit but stay in history. If the button is absent or the check fails, free RAM or choose a smaller GGUF.
 - Native chat turns are transactionally stored in SQLite before generation and finalized with usage/terminal state afterward. Chat saves the first streamed text and checkpoints changes after one second or 8 KiB of new output. After an unexpected shutdown, the last saved text appears as interrupted. Unsaved tokens may be lost. The rail supports search, lazy open, rename, pin, branch, provenance-preserving Markdown export, delete, and restart restoration; Retry always generates into a new branch.
+
+## Image Checkpoint Library
+
+Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDXL base `.safetensors` file. The app indexes the original file in place. Search by name, family or path. Recheck after moving or replacing a file. Removing the library record leaves the original on disk.
+
+**Header checked** means the tensor layout and selected component markers passed inspection. It is not a checksum, engine compatibility result or generation test. The image runtime is not connected yet. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are outside this checkpoint.
 
 ## Browser UI Preview
 

@@ -309,7 +309,11 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `refresh_hardware` | none | fresh hardware snapshot |
 | `get_settings` | none | complete non-secret settings |
 | `update_settings` | typed patch | validated settings |
-| `list_models` | none | model summaries |
+| `list_models` | none | language model summaries only |
+| `list_image_checkpoints` | none | image checkpoint summaries |
+| `import_image_checkpoint` | dialog-granted safetensors path | indexed record ID |
+| `recheck_image_checkpoint` | image record ID | updates header status or marks invalid/missing |
+| `remove_image_checkpoint` | image record ID | metadata removal only |
 | `get_model_catalog` | none | signed bundled entries and CPU estimates |
 | `list_model_downloads` | none | persisted progress snapshots |
 | `start_model_download` | catalog ID, restart flag | terminal transfer snapshot; progress via `download://progress` |
@@ -365,6 +369,10 @@ Events use `{ eventVersion, sequence, emittedAt, payload }` envelopes. Model sca
 - `settings://changed`
 
 Streaming events include a job ID and monotonically increasing sequence. The UI ignores duplicate or stale sequences. High-frequency telemetry is throttled in Rust; tokens may be batched for renderer efficiency.
+
+## Image checkpoint indexing
+
+Image records share the models table with language models but have kind `image`, format `safetensors` and a tensor count in `compatibility_json`. The language-model repository scopes reads and writes to `llm`. Image inspections run one at a time on blocking workers and check path identity, size and modification time before and after reading. No tensor data is needed for header inspection. The Rust safetensors library validates ordered offsets and tensor sizes; selected UNet, VAE and text-encoder shapes identify SD 1.x or SDXL base candidates. This is not engine approval. An adapter must revalidate the file and check actual backend capabilities before loading it.
 
 ## Lifecycle model
 

@@ -31,6 +31,8 @@ Imported files are opened as data. File names are normalized, reserved Windows n
 
 The application never loads an entire multi-gigabyte model merely to hash it. Checksums stream through a bounded buffer. Writes use a sibling temporary file and atomic rename.
 
+Image checkpoint import is restricted to regular dialog-granted `.safetensors` files. A bounded reader checks the eight-byte prefix, at most 4 MiB of JSON, up to 16,384 tensors, unique tensor names, supported ranks, layout and declared data length. Descriptive metadata is not trusted for classification. No pickle loader, model code execution, weight allocation or image engine is involved.
+
 ## Process policy
 
 - Only the process manager may start native executables.

@@ -43,6 +43,8 @@ Status: in progress. The signed offline development catalog is browsable in Mode
 
 ## Phase 5: Images
 
+Status: in progress. The Images workspace imports, inspects, searches, rechecks and removes records for local single-file SD 1.x and SDXL base safetensors candidates. Runtime package verification and capability probing are next. No image generation yet. Phase 4 desktop acceptance is deferred, not passed.
+
 - stable-diffusion.cpp adapter and CUDA/Vulkan/CPU routing.
 - Generation controls, cancellation, metadata, gallery, reuse.
 - Explicitly compatible OpenVINO pipeline support.

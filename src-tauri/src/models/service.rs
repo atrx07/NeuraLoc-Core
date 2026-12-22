@@ -20,6 +20,7 @@ use crate::{
 use super::{
     fit::estimate_cpu_fit,
     gguf::inspect_gguf,
+    image::{self, ImageCheckpoint},
     path_grants::{GrantedModelFile, PathGrantService},
     repository::ModelRepository,
     types::{
@@ -33,6 +34,7 @@ const MAX_SCAN_FILES: usize = 100_000;
 const MAX_REPORTED_ISSUES: usize = 100;
 
 pub struct ModelService {
+    image_operation: Mutex<()>,
     repository: ModelRepository,
     scans: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
@@ -40,6 +42,7 @@ pub struct ModelService {
 impl ModelService {
     pub fn new(database: Arc<Database>) -> Self {
         Self {
+            image_operation: Mutex::new(()),
             repository: ModelRepository::new(database),
             scans: Mutex::new(HashMap::new()),
         }
@@ -47,6 +50,73 @@ impl ModelService {
 
     pub fn list(&self) -> AppResult<Vec<ModelRecord>> {
         self.repository.list()
+    }
+
+    pub fn list_images(&self) -> AppResult<Vec<ImageCheckpoint>> {
+        self.repository.images()
+    }
+
+    pub fn import_image(&self, path: &str) -> AppResult<String> {
+        let _guard = self.image_operation.lock();
+        let file = PathGrantService::image_file(path)?;
+        let existing = self.repository.image_id(&file)?;
+        if let Some(id) = existing.as_deref() {
+            if Path::new(&self.repository.image_path(id)?) != file.canonical_path {
+                return Err(AppError::Conflict(
+                    "This checkpoint is already indexed under another path.".into(),
+                ));
+            }
+        }
+        let result = self.inspect_image(path, existing.as_deref());
+        if let (Some(id), Err(error @ AppError::InvalidImage(_))) = (existing, &result) {
+            self.repository.mark_image_error(
+                &id,
+                VerificationState::Invalid,
+                &error.to_string(),
+            )?;
+        }
+        result
+    }
+
+    fn inspect_image(&self, path: &str, id: Option<&str>) -> AppResult<String> {
+        let file = PathGrantService::image_file(path)?;
+        let inspection = image::inspect(&file)?;
+        let after = PathGrantService::image_file(path)?;
+        if after.canonical_path != file.canonical_path
+            || after.file_identity != file.file_identity
+            || after.modified_at_unix_ms != file.modified_at_unix_ms
+            || after.size_bytes != file.size_bytes
+        {
+            return Err(AppError::Conflict(
+                "Image file changed during inspection.".into(),
+            ));
+        }
+        self.repository.save_image(&file, inspection, id)
+    }
+
+    pub fn recheck_image(&self, id: &str) -> AppResult<()> {
+        let _guard = self.image_operation.lock();
+        let path = self.repository.image_path(id)?;
+        match self.inspect_image(&path, Some(id)) {
+            Ok(_) => Ok(()),
+            Err(
+                error @ (AppError::InvalidImage(_) | AppError::InvalidPath(_) | AppError::Io(_)),
+            ) => {
+                let state = if matches!(&error, AppError::Io(e) if e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    VerificationState::Missing
+                } else {
+                    VerificationState::Invalid
+                };
+                self.repository
+                    .mark_image_error(id, state, &error.to_string())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn remove_image(&self, id: &str) -> AppResult<()> {
+        self.repository.remove_image(id)
     }
 
     pub fn record_cpu_load(&self, model: &ModelRecord, elapsed_ms: u64) -> AppResult<()> {
@@ -402,6 +472,78 @@ mod tests {
     fn new_service(directory: &TestDirectory) -> ModelService {
         let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
         ModelService::new(database)
+    }
+
+    #[test]
+    fn image_library_is_durable_and_isolated_from_chat() {
+        let directory = TestDirectory::new();
+        let service = new_service(&directory);
+        let path = directory.0.join("local.SAFETENSORS");
+        let raw = path.to_str().unwrap();
+        let gguf = directory.0.join("language.gguf");
+        write_test_gguf(&gguf);
+        assert!(service.import_image(gguf.to_str().unwrap()).is_err());
+        let language = service.import_model(gguf.to_str().unwrap()).unwrap().model;
+        assert!(service.recheck_image(&language.id).is_err());
+        assert!(service.remove_image(&language.id).is_err());
+        let write = |xl| {
+            let (prefix, len) = image::fixture(xl);
+            std::fs::write(&path, prefix).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(len)
+                .unwrap();
+        };
+        write(false);
+        assert!(service.import_model(raw).is_err());
+        let id = service.import_image(raw).unwrap();
+        assert_eq!(service.import_image(raw).unwrap(), id);
+        let alias = directory.0.join("alias.safetensors");
+        std::fs::hard_link(&path, &alias).unwrap();
+        assert!(matches!(
+            service.import_image(alias.to_str().unwrap()),
+            Err(AppError::Conflict(_))
+        ));
+        std::fs::remove_file(alias).unwrap();
+        assert!(service.remove_record(&id).is_err());
+        assert!(service.reverify(&id).is_err());
+        drop(service);
+        let service = new_service(&directory);
+        let models = service.list().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, language.id);
+        let images = service.list_images().unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].display_name, "local");
+        assert_eq!(images[0].family, "SD 1.x");
+        std::fs::write(&path, b"damaged").unwrap();
+        assert!(service.import_image(raw).is_err());
+        assert_eq!(
+            service.list_images().unwrap()[0].verification_state,
+            VerificationState::Invalid
+        );
+        std::fs::remove_file(&path).unwrap();
+        service.recheck_image(&id).unwrap();
+        assert_eq!(
+            service.list_images().unwrap()[0].verification_state,
+            VerificationState::Missing
+        );
+        std::fs::write(&path, b"not a model").unwrap();
+        service.recheck_image(&id).unwrap();
+        assert_eq!(
+            service.list_images().unwrap()[0].verification_state,
+            VerificationState::Invalid
+        );
+        write(true);
+        service.recheck_image(&id).unwrap();
+        let image = service.list_images().unwrap().pop().unwrap();
+        assert_eq!(image.family, "SDXL base");
+        assert_eq!(image.verification_state, VerificationState::Ready);
+        assert_eq!(image.tensor_count, 5);
+        service.remove_image(&id).unwrap();
+        assert!(path.exists() && service.list_images().unwrap().is_empty());
     }
 
     #[test]

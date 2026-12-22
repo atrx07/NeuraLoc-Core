@@ -78,6 +78,17 @@ export interface IpcError {
 
 export type ModelVerificationState = "metadata_pending" | "ready" | "invalid" | "missing";
 
+export interface ImageCheckpoint {
+  id: string;
+  displayName: string;
+  path: string;
+  sizeBytes: number;
+  family: string;
+  tensorCount: number;
+  verificationState: ModelVerificationState;
+  verificationError: string | null;
+}
+
 export interface GgufMetadata {
   version: number;
   tensorCount: number;

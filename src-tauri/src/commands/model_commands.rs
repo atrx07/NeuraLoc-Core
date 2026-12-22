@@ -8,8 +8,8 @@ use crate::{
     app_state::AppState,
     errors::{AppError, IpcError},
     models::{
-        ImportModelOutcome, ImportModelRequest, ModelFitEstimate, ModelIdRequest, ModelRecord,
-        ModelScanSummary, ScanModelFolderRequest,
+        ImageCheckpoint, ImportModelOutcome, ImportModelRequest, ModelFitEstimate, ModelIdRequest,
+        ModelRecord, ModelScanSummary, ScanModelFolderRequest,
     },
 };
 
@@ -54,6 +54,50 @@ pub async fn start_model_download(
 #[tauri::command]
 pub fn get_model_catalog() -> Result<crate::catalog::CatalogSnapshot, IpcError> {
     crate::catalog::snapshot().map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn list_image_checkpoints(
+    state: State<'_, AppState>,
+) -> Result<Vec<ImageCheckpoint>, IpcError> {
+    state.models.list_images().map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn import_image_checkpoint(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ImportModelRequest,
+) -> Result<String, IpcError> {
+    ensure_dialog_grant(&app, &request.path)?;
+    let models = Arc::clone(&state.models);
+    tauri::async_runtime::spawn_blocking(move || models.import_image(&request.path))
+        .await
+        .map_err(task_error)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn recheck_image_checkpoint(
+    state: State<'_, AppState>,
+    request: ModelIdRequest,
+) -> Result<(), IpcError> {
+    let models = Arc::clone(&state.models);
+    tauri::async_runtime::spawn_blocking(move || models.recheck_image(&request.model_id))
+        .await
+        .map_err(task_error)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn remove_image_checkpoint(
+    state: State<'_, AppState>,
+    request: ModelIdRequest,
+) -> Result<(), IpcError> {
+    state
+        .models
+        .remove_image(&request.model_id)
+        .map_err(Into::into)
 }
 
 #[tauri::command]

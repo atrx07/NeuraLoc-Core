@@ -20,6 +20,8 @@ pub enum AppError {
     InvalidPath(String),
     #[error("The GGUF model is invalid: {0}")]
     InvalidModel(String),
+    #[error("Image checkpoint: {0}")]
+    InvalidImage(String),
     #[error("The model record was not found: {0}")]
     ModelNotFound(String),
     #[error("The system prompt is invalid: {0}")]
@@ -81,6 +83,10 @@ impl From<AppError> for IpcError {
             AppError::InvalidModel(_) => (
                 "invalid_model",
                 "Choose a readable GGUF model file and verify the download completed.",
+            ),
+            AppError::InvalidImage(_) => (
+                "invalid_image_checkpoint",
+                "Choose a complete SD 1.x or SDXL base .safetensors checkpoint.",
             ),
             AppError::ModelNotFound(_) => (
                 "model_not_found",

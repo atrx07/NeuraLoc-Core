@@ -18,6 +18,14 @@ pub struct PathGrantService;
 
 impl PathGrantService {
     pub fn model_file(raw_path: &str) -> AppResult<GrantedModelFile> {
+        Self::checkpoint(raw_path, "gguf")
+    }
+
+    pub fn image_file(raw_path: &str) -> AppResult<GrantedModelFile> {
+        Self::checkpoint(raw_path, "safetensors")
+    }
+
+    fn checkpoint(raw_path: &str, extension: &str) -> AppResult<GrantedModelFile> {
         let path = validate_input_path(raw_path)?;
         let link_metadata = std::fs::symlink_metadata(path)?;
         reject_reparse_point(&link_metadata)?;
@@ -32,19 +40,19 @@ impl PathGrantService {
         if canonical_path
             .extension()
             .and_then(|value| value.to_str())
-            .map(|value| !value.eq_ignore_ascii_case("gguf"))
+            .map(|value| !value.eq_ignore_ascii_case(extension))
             .unwrap_or(true)
         {
-            return Err(AppError::InvalidPath(
-                "only .gguf model files can be imported".into(),
-            ));
+            return Err(AppError::InvalidPath(format!(
+                "only .{extension} model files can be imported here"
+            )));
         }
 
         let display_name = canonical_path
             .file_stem()
             .and_then(|value| value.to_str())
             .filter(|value| !value.trim().is_empty())
-            .unwrap_or("Unnamed GGUF model")
+            .unwrap_or("Unnamed model")
             .to_string();
         let modified_at_unix_ms = metadata
             .modified()

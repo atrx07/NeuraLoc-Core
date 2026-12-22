@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import { AlertTriangle, Boxes, CheckCircle2, FilePlus2, LoaderCircle, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { bridge } from "../../services/bridge";
+import type { ImageCheckpoint } from "../../types/domain";
+import { formatBytes } from "../../utils/format";
+
+const labels = { ready: "Header checked", missing: "Missing", invalid: "Invalid", metadata_pending: "Unchecked" };
+
+export function ImageLibrary() {
+  const [models, setModels] = useState<ImageCheckpoint[]>([]);
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState<string | null>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    void bridge.listImageCheckpoints().then((rows) => {
+      if (current) setModels(rows);
+    }).catch((reason) => {
+      if (current) setError(reason?.message ?? "Could not read image checkpoints.");
+    }).finally(() => { if (current) setBusy(null); });
+    return () => { current = false; };
+  }, []);
+
+  async function change(action: "import" | "recheck" | "remove" | "refresh", model?: ImageCheckpoint) {
+    if (busy) return;
+    setBusy(model?.id ?? action);
+    setNotice(null);
+    setError(null);
+    try {
+      let id = model?.id;
+      if (action === "import") {
+        const imported = await bridge.importImageCheckpoint();
+        if (!imported) return;
+        id = imported;
+        setQuery("");
+      } else if (model && action === "recheck") {
+        await bridge.recheckImageCheckpoint(model.id);
+      } else if (model && action === "remove") {
+        if (!await bridge.removeImageCheckpoint(model)) return;
+      }
+      const rows = await bridge.listImageCheckpoints();
+      setModels(rows);
+      const checked = rows.find((item) => item.id === id);
+      if (checked?.verificationState === "ready") setNotice(`Header checked: ${checked.displayName}`);
+      if (action === "remove") setNotice("Record removed. The checkpoint is still on disk.");
+    } catch (reason) {
+      if (action === "import") await bridge.listImageCheckpoints().then(setModels).catch(() => undefined);
+      setError((reason as { message?: string })?.message ?? "The image library could not be updated.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const term = query.trim().toLowerCase();
+  const matches = models.filter((item) => [item.displayName, item.family, item.path]
+    .some((text) => text.toLowerCase().includes(term)));
+  return <section className="library-workspace image-library" aria-label="Image checkpoints">
+    <div className="section-toolbar">
+      <div><h2>Image checkpoints</h2><p>SD 1.x and SDXL base / Single-file .safetensors</p></div>
+      <button className="primary-button" disabled={!!busy} onClick={() => void change("import")} type="button">
+        {busy === "import" ? <LoaderCircle size={16} className="spin" /> : <FilePlus2 size={16} />} Import checkpoint
+      </button>
+    </div>
+    {error && <div className="error-banner" role="alert"><AlertTriangle size={16} /><span>{error}</span>
+      <button type="button" title="Refresh library" aria-label="Refresh library" onClick={() => void change("refresh")}><RefreshCw size={15} /></button>
+      <button type="button" aria-label="Dismiss error" onClick={() => setError(null)}><X size={15} /></button>
+    </div>}
+    {notice && <div className="notice-banner" role="status"><CheckCircle2 size={16} /><span>{notice}</span>
+      <button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X size={15} /></button>
+    </div>}
+    {busy === "loading" ? <div className="loading-state"><LoaderCircle size={16} className="spin" /> Reading library...</div>
+      : !models.length ? <div className="empty-state">
+        <span><Boxes size={26} /></span><h2>No image checkpoints</h2>
+        <p>Local files stay in their original folders. Image generation is not available yet.</p>
+      </div> : <>
+        <div className="catalog-filters">
+          <span>{models.length} indexed / {formatBytes(models.reduce((sum, model) => sum + model.sizeBytes, 0))}</span>
+          <label className="model-search"><Search size={15} />
+            <input type="search" aria-label="Search checkpoints" placeholder="Search name, family or path" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </label>
+        </div>
+        <ul className="checkpoint-list">
+          {matches.map((model) => <li key={model.id}>
+            <div className="model-primary"><strong title={model.displayName}>{model.displayName}</strong>
+              <span title={model.path}>{model.path}</span></div>
+            <div className="checkpoint-facts"><strong>{model.family}</strong>
+              <span>{formatBytes(model.sizeBytes)} / {model.tensorCount.toLocaleString()} tensors</span></div>
+            <span className={`model-state ${model.verificationState}`}>{labels[model.verificationState]}</span>
+            <div className="row-actions">
+              <button type="button" className="icon-button" disabled={!!busy} title="Recheck header" aria-label={`Recheck ${model.displayName}`} onClick={() => void change("recheck", model)}>
+                {busy === model.id ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+              </button>
+              <button type="button" className="icon-button danger-action" disabled={!!busy} title="Remove library record" aria-label={`Remove ${model.displayName}`} onClick={() => void change("remove", model)}>
+                <Trash2 size={15} />
+              </button>
+            </div>
+            {model.verificationError && <small role="alert">{model.verificationError}</small>}
+          </li>)}
+        </ul>
+        {!matches.length && <div className="empty-state"><h2>No matching checkpoints</h2>
+          <button type="button" className="secondary-button" onClick={() => setQuery("")}>Clear search</button></div>}
+        <p className="checkpoint-note">Header checks only. Image generation is not available yet.</p>
+      </>}
+  </section>;
+}

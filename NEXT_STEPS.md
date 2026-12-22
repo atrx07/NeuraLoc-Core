@@ -1,6 +1,6 @@
 # NeuraLoc-Core Next Steps
 
-This plan covers the next checkpoint only: a usable local GGUF chat path with model/prompt selection, streaming, persistence, and a verified download catalog. It is ordered by dependency and avoids beginning image, speech, TTS, OpenVINO, or broad API work.
+Steps 1-8 cover the local GGUF chat path, prompts, persistence and verified downloads. Desktop acceptance is deferred while development proceeds with the first image checkpoint in step 9. Speech, TTS, OpenVINO and broad API work remain later phases.
 
 ## Checkpoint Progress
 
@@ -204,6 +204,14 @@ Dependencies: step 1 import pipeline, step 3 metadata validation, the verified d
 ### Acceptance gate
 
 - A catalog model can download, pause, resume after restart, verify, install, index, and appear in the model selector. Tampered assets, bad signatures, insufficient disk, changed ETags, and network loss fail safely and visibly.
+
+## 9. Image Checkpoints and Runtime
+
+Implemented: a separate Images library for local SD 1.x and SDXL base safetensors candidates, bounded header inspection, persistent records, search, recheck and metadata-only removal. Fixture tests do not require inference or a GPU.
+
+Next: review and pin a Windows x64 stable-diffusion.cpp package and its license, verify it through the package service and probe the owned executable for version and supported options. Keep routing unavailable until the package and backend are proven. Then add bounded text-to-image requests, memory admission, cancellation, progress, managed outputs and gallery indexing.
+
+Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 
 ## Recommended Checkpoints
 
