@@ -1,5 +1,21 @@
 # Model Catalog
 
+## Bundled v1 (development)
+
+`catalog/models.json` is embedded at build time. Rust verifies the detached Ed25519 signature in `catalog/models.sig` over the exact UTF-8 bytes (LF, including the final newline) before parsing. The signature is lowercase hex. The verification key is pinned in `src-tauri/src/catalog.rs`, not supplied by JSON. The one-time development key `bundled-dev-1` was generated in memory and its private half was not saved. This authenticates data against the application key; it is not a production trust root or Windows code signature.
+
+Schema 1 accepts only the reviewed Qwen3 text models, exact filenames at immutable Hugging Face revisions, and the pinned Windows CPU package. The GGUF repositories supply parameter counts, context metadata, byte sizes, LFS SHA-256 values and licenses: [0.6B](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/tree/23749fefcc72300e3a2ad315e1317431b06b590a), [1.7B](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/tree/90862c4b9d2787eaed51d12237eafdfe7c5f6077), [4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/bc640142c66e1fdd12af0bd68f40445458f3869b). KV bytes per token use the published Qwen configurations (layers x 8 KV heads x 128 dimensions x 4 bytes for fp16 keys and values). The installed-library CPU budget applies at 4,096 tokens. Estimates are not measured peak allocations.
+
+`get_model_catalog` takes no arguments and returns the verified catalog and a fresh CPU fit estimate per ID. Failure disables catalog data only; local imports remain independent. No refresh endpoint or model transfer is enabled.
+
+## Signing and rotation
+
+1. Review upstream metadata, pinned revision, license, checksum and runtime constraints. Increment the catalog version and update the creation timestamp and key ID.
+2. For a new development snapshot use a fresh one-time key and update the pinned public key and accepted version in the same reviewed build. For releases use an offline, maintainer-controlled Ed25519 signing key outside the repo. Sign the exact JSON bytes, encode the detached signature as hex and run the Rust catalog tests on a clean checkout.
+3. Before remote refresh, ship a trusted app update with approved release keys, version floors and revoked key IDs. Require a valid signature from an active key and a newer version before atomic replacement. Retain a verified fallback. Rotate by shipping the new key before signing new catalogs, then revoke the old key through another trusted update. Never accept a replacement key from catalog data itself.
+
+## Target behavior
+
 The curated catalog is versioned data, not executable code. Each release has a schema version, catalog version, creation time, signing key ID, detached signature, and explicit model assets.
 
 Entries include identity, family, task, exact asset URL, filename, format, quantization, parameter count, context length, byte size, SHA-256, license, tags, backend compatibility constraints, memory estimates, projector requirements, and runtime version bounds.

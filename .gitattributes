@@ -8,6 +8,8 @@
 *.tsx text
 *.rs text
 *.json text
+catalog/*.json text eol=lf
+catalog/*.sig text eol=lf
 *.toml text
 *.sql text
 *.css text

@@ -87,12 +87,30 @@ fn cpu_fit(model: &ModelRecord, memory: &MemoryInfo) -> ModelFitEstimate {
                 .saturating_mul(KV_BYTES_PER_EMBEDDING_PER_LAYER)
         })
     });
+    cpu_budget(
+        &model.id,
+        model.size_bytes,
+        context_size,
+        explicit,
+        full_width,
+        memory,
+    )
+}
+
+pub(crate) fn cpu_budget(
+    id: &str,
+    size_bytes: u64,
+    context_size: u32,
+    explicit: Option<u64>,
+    full_width: Option<u64>,
+    memory: &MemoryInfo,
+) -> ModelFitEstimate {
     let (kv_cache_bytes, confidence) = match explicit.or(full_width) {
         Some(bytes) => (cache_bytes(bytes, context_size), FitConfidence::Medium),
-        None => ((model.size_bytes / 4).max(256 * MIB), FitConfidence::Low),
+        None => ((size_bytes / 4).max(256 * MIB), FitConfidence::Low),
     };
-    let runtime_overhead_bytes = (model.size_bytes / 10).max(512 * MIB);
-    let fixed_bytes = model.size_bytes.saturating_add(runtime_overhead_bytes);
+    let runtime_overhead_bytes = (size_bytes / 10).max(512 * MIB);
+    let fixed_bytes = size_bytes.saturating_add(runtime_overhead_bytes);
     let estimated_ram_bytes = fixed_bytes.saturating_add(kv_cache_bytes);
     let reserved_ram_bytes = (memory.total_bytes / 10).max(MIN_RAM_RESERVE_BYTES);
     let policy = ResourcePolicy {
@@ -140,7 +158,7 @@ fn cpu_fit(model: &ModelRecord, memory: &MemoryInfo) -> ModelFitEstimate {
     let reason = format!("{fit_reason} {basis}");
 
     ModelFitEstimate {
-        model_id: model.id.clone(),
+        model_id: id.into(),
         route: "cpu".into(),
         fit,
         confidence,
@@ -148,7 +166,7 @@ fn cpu_fit(model: &ModelRecord, memory: &MemoryInfo) -> ModelFitEstimate {
         estimated_ram_bytes,
         available_ram_bytes: memory.available_bytes,
         reserved_ram_bytes,
-        weight_bytes: model.size_bytes,
+        weight_bytes: size_bytes,
         kv_cache_bytes,
         smaller_context,
         runtime_overhead_bytes,

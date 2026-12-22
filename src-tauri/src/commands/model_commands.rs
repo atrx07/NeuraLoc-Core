@@ -13,6 +13,11 @@ use crate::{
 };
 
 #[tauri::command]
+pub fn get_model_catalog() -> Result<crate::catalog::CatalogSnapshot, IpcError> {
+    crate::catalog::snapshot().map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>, IpcError> {
     state.models.list().map_err(Into::into)
 }
