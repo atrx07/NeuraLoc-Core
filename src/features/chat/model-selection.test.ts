@@ -8,6 +8,7 @@ import {
   isModelFitBlocked,
   isSelectedModelReady,
   migrateModelPreference,
+  modelFitTitle,
   rememberedChatModelId,
 } from "./model-selection";
 
@@ -59,6 +60,7 @@ function estimate(modelId: string, fit: ModelFitEstimate["fit"]): ModelFitEstima
     reservedRamBytes: 3.2 * 1024 ** 3,
     weightBytes: 2.3 * 1024 ** 3,
     kvCacheBytes: 1.4 * 1024 ** 3,
+    smallerContext: null,
     runtimeOverheadBytes: 0.5 * 1024 ** 3,
     headroomBytes: 4.6 * 1024 ** 3,
     reason: "Fits the CPU route.",
@@ -74,6 +76,17 @@ it("groups runnable models and formats selector details", () => {
   expect(groups.unavailable.map((entry) => entry.id)).toEqual(["missing"]);
   expect(chatModelLabel(groups.recommended[0], estimate("ready", "good"))).toContain("Q4_K_M");
   expect(chatModelLabel(groups.recommended[0], estimate("ready", "good"))).toContain("4.2 GB RAM");
+});
+
+it("compares smaller contexts without changing the default load decision", () => {
+  const base = estimate("ready", "not_recommended");
+  expect(modelFitTitle(base)).not.toContain("less");
+  base.smallerContext = {
+    contextSize: 2048, estimatedRamBytes: base.estimatedRamBytes - 288 * 1024 ** 2, fit: "tight",
+  };
+  expect(modelFitTitle(base)).toContain("288 MB less");
+  expect(modelFitTitle(base)).toContain("Tight");
+  expect(isModelFitBlocked(base)).toBe(true);
 });
 
 it("only shows a load time after a matching measurement", () => {

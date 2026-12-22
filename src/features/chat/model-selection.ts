@@ -60,6 +60,24 @@ export function fitLabel(fit: ModelFitEstimate["fit"]): string {
   }[fit];
 }
 
+export function modelFitTitle(estimate: ModelFitEstimate): string {
+  const smaller = estimate.smallerContext;
+  const lines = [
+    estimate.reason,
+    `${formatBytes(estimate.weightBytes)} weights`,
+    `${formatBytes(estimate.kvCacheBytes)} KV cache at ${estimate.contextSize.toLocaleString()} tokens`,
+    `${formatBytes(estimate.runtimeOverheadBytes)} runtime overhead`,
+    `${formatBytes(estimate.availableRamBytes)} currently available`,
+    `${formatBytes(estimate.reservedRamBytes)} system reserve`,
+    `${estimate.confidence} confidence`,
+  ];
+  if (smaller) {
+    const saving = formatBytes(estimate.estimatedRamBytes - smaller.estimatedRamBytes);
+    lines.push(`At ${smaller.contextSize.toLocaleString()} tokens: ${formatBytes(smaller.estimatedRamBytes)} RAM (${saving} less) | ${fitLabel(smaller.fit)}`);
+  }
+  return lines.join("\n");
+}
+
 export function isModelFitBlocked(estimate: ModelFitEstimate | null | undefined): boolean {
   return estimate?.fit === "not_recommended";
 }

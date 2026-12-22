@@ -48,7 +48,9 @@ The engine adapter supplies exact coefficients when its metadata endpoint suppor
 The first implemented fit route is the pinned llama.cpp CPU backend. For each ready GGUF, Rust uses the exact file size as resident weights, caps the estimate to the runtime's current 4,096-token maximum, and calculates:
 
 ```text
-known-shape KV cache = layers * context * embedding * 4 bytes
+slots = context rounded up to a multiple of 256
+explicit KV cache = layers * slots * KV heads * (key length + value length) * 2 bytes
+full-width KV fallback = layers * slots * embedding * 4 bytes
 unknown-shape KV fallback = max(file_size / 4, 256 MiB)
 runtime overhead = max(file_size / 10, 512 MiB)
 estimated RAM = file_size + KV cache + runtime overhead
@@ -56,7 +58,7 @@ system reserve = max(2 GiB, 10% of installed RAM)
 usable current RAM = current available RAM - system reserve
 ```
 
-The 4-byte KV coefficient conservatively represents fp16 K and V values across the full embedding. Known layer/embedding metadata receives `medium` confidence; the bounded fallback receives `low` confidence. The selector exposes the components and assumptions, groups `Excellent`/`Good` as recommended, keeps `Tight` or unconfirmed choices separate, and disables a successful `Not recommended` estimate. Fit probing is advisory: if a live hardware refresh fails, Chat still opens and marks the model unconfirmed. No CUDA/Vulkan VRAM or projector claim is made until those routes have verified engine packages and allocation data.
+For llama, qwen2 and qwen3 the explicit formula requires consistent scalar dimensions in the bounded GGUF preview. With those dimensions and a default context above 2,048, the selector also compares a 2,048-token estimate using the same reserve, weights and overhead. A local Qwen3 4B Q4_K_M CPU run with b9986 reported 576 MiB at 4,096 and 288 MiB at 2,048, matching the calculated KV buffers. Total process RAM remains an estimate. Incomplete or unsupported layouts use the full-width or file-size fallback. Known layer/embedding metadata receives `medium` confidence; the bounded fallback receives `low` confidence. The selector exposes the components and assumptions, groups `Excellent`/`Good` as recommended, keeps `Tight` or unconfirmed choices separate, and disables a successful `Not recommended` estimate. Fit probing is advisory: if a live hardware refresh fails, Chat still opens and marks the model unconfirmed. No CUDA/Vulkan VRAM or projector claim is made until those routes have verified engine packages and allocation data.
 
 For image pipelines, the estimate includes weights, text encoder, VAE, activation peak at requested dimensions/batch, backend workspace, and display reserve. Resolution therefore affects fit recommendations.
 

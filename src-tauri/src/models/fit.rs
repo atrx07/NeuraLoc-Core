@@ -3,12 +3,53 @@ use crate::{
     scheduler::resource_policy::{FitLabel, ResourceEstimate, ResourcePolicy},
 };
 
-use super::types::{FitConfidence, ModelFitEstimate, ModelRecord};
+use super::types::{ContextFit, FitConfidence, GgufMetadata, ModelFitEstimate, ModelRecord};
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 const MIN_RAM_RESERVE_BYTES: u64 = 2 * GIB;
 const KV_BYTES_PER_EMBEDDING_PER_LAYER: u64 = 4;
+const SMALLER_CONTEXT: u32 = 2_048;
+
+// The pinned CPU route uses fp16 keys and values. Only use an explicit, uniform
+// attention layout; hybrid and array-valued layouts need their own estimator.
+fn kv_bytes_per_token(metadata: &GgufMetadata) -> Option<u64> {
+    let arch = metadata.architecture.as_deref()?;
+    if !matches!(arch, "qwen3" | "llama" | "qwen2") {
+        return None;
+    }
+    let field = |name: &str| {
+        metadata
+            .metadata_preview
+            .get(&format!("{arch}.{name}"))?
+            .as_u64()
+            .filter(|n| *n > 0)
+    };
+    let layers = field("block_count")?;
+    let embedding = field("embedding_length")?;
+    let heads = field("attention.head_count")?;
+    let kv_heads = field("attention.head_count_kv")?;
+    let key = field("attention.key_length")?;
+    let value = field("attention.value_length")?;
+    if metadata.layer_count != Some(layers)
+        || metadata.embedding_length != Some(embedding)
+        || kv_heads > heads
+        || heads % kv_heads != 0
+        || heads.checked_mul(key)? < embedding
+        || heads.checked_mul(value)? < embedding
+    {
+        return None;
+    }
+    layers
+        .checked_mul(kv_heads)?
+        .checked_mul(key.checked_add(value)?)?
+        .checked_mul(2)
+}
+
+fn cache_bytes(per_token: u64, context: u32) -> u64 {
+    // Round up to avoid undercounting padded slots for non-aligned contexts.
+    per_token.saturating_mul(u64::from(context).div_ceil(256) * 256)
+}
 
 pub(crate) fn estimate_cpu_fit(
     model: &ModelRecord,
@@ -16,49 +57,69 @@ pub(crate) fn estimate_cpu_fit(
 ) -> ModelFitEstimate {
     let metadata = model.gguf_metadata.as_ref();
     let context_size = model.cpu_context_size();
-    let (kv_cache_bytes, confidence) =
-        match metadata.and_then(|value| value.layer_count.zip(value.embedding_length)) {
-            Some((layers, embedding)) => (
-                layers
-                    .saturating_mul(u64::from(context_size))
-                    .saturating_mul(embedding)
-                    .saturating_mul(KV_BYTES_PER_EMBEDDING_PER_LAYER),
-                FitConfidence::Medium,
-            ),
-            None => ((model.size_bytes / 4).max(256 * MIB), FitConfidence::Low),
-        };
+    let explicit = metadata.and_then(kv_bytes_per_token);
+    let full_width = metadata.and_then(|value| {
+        let (layers, embedding) = value.layer_count.zip(value.embedding_length)?;
+        (layers > 0 && embedding > 0).then(|| {
+            layers
+                .saturating_mul(embedding)
+                .saturating_mul(KV_BYTES_PER_EMBEDDING_PER_LAYER)
+        })
+    });
+    let (kv_cache_bytes, confidence) = match explicit.or(full_width) {
+        Some(bytes) => (cache_bytes(bytes, context_size), FitConfidence::Medium),
+        None => ((model.size_bytes / 4).max(256 * MIB), FitConfidence::Low),
+    };
     let runtime_overhead_bytes = (model.size_bytes / 10).max(512 * MIB);
-    let estimated_ram_bytes = model
-        .size_bytes
-        .saturating_add(kv_cache_bytes)
-        .saturating_add(runtime_overhead_bytes);
+    let fixed_bytes = model.size_bytes.saturating_add(runtime_overhead_bytes);
+    let estimated_ram_bytes = fixed_bytes.saturating_add(kv_cache_bytes);
     let reserved_ram_bytes = (hardware.memory.total_bytes / 10).max(MIN_RAM_RESERVE_BYTES);
     let policy = ResourcePolicy {
         ram_reserve_bytes: reserved_ram_bytes,
         vram_reserve_bytes: 0,
     };
-    let fit = policy.classify(
-        ResourceEstimate {
-            required_ram_bytes: estimated_ram_bytes,
-            required_vram_bytes: 0,
-        },
-        hardware.memory.available_bytes,
-        0,
-    );
+    let classify = |required_ram_bytes| {
+        policy.classify(
+            ResourceEstimate {
+                required_ram_bytes,
+                required_vram_bytes: 0,
+            },
+            hardware.memory.available_bytes,
+            0,
+        )
+    };
+    let fit = classify(estimated_ram_bytes);
+    let smaller_context = explicit
+        .filter(|_| context_size > SMALLER_CONTEXT)
+        .and_then(|bytes| {
+            let reduced = fixed_bytes.checked_add(cache_bytes(bytes, SMALLER_CONTEXT))?;
+            (reduced < estimated_ram_bytes).then(|| ContextFit {
+                context_size: SMALLER_CONTEXT,
+                estimated_ram_bytes: reduced,
+                fit: classify(reduced),
+            })
+        });
     let usable_ram = hardware
         .memory
         .available_bytes
         .saturating_sub(reserved_ram_bytes);
     let headroom_bytes = usable_ram.saturating_sub(estimated_ram_bytes);
-    let reason = match fit {
+    let fit_reason = match fit {
         FitLabel::Excellent => "At least 30% estimated RAM headroom on the verified CPU route.",
         FitLabel::Good => "At least 15% estimated RAM headroom on the verified CPU route.",
         FitLabel::Tight => "Estimated to fit the CPU route with less than 15% RAM headroom.",
         FitLabel::NotRecommended => {
             "Estimated RAM exceeds current memory after the system safety reserve."
         }
-    }
-    .into();
+    };
+    let basis = if explicit.is_some() {
+        "KV estimate uses GGUF attention heads and fp16 keys and values."
+    } else if full_width.is_some() {
+        "KV estimate uses full embedding width."
+    } else {
+        "KV estimate uses file size because model dimensions are incomplete."
+    };
+    let reason = format!("{fit_reason} {basis}");
 
     ModelFitEstimate {
         model_id: model.id.clone(),
@@ -71,6 +132,7 @@ pub(crate) fn estimate_cpu_fit(
         reserved_ram_bytes,
         weight_bytes: model.size_bytes,
         kv_cache_bytes,
+        smaller_context,
         runtime_overhead_bytes,
         headroom_bytes,
         reason,
@@ -82,8 +144,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use crate::{hardware::HardwareSnapshot, models::VerificationState};
-
-    use super::super::types::GgufMetadata;
 
     use super::*;
 
@@ -147,6 +207,76 @@ mod tests {
             metadata_bytes: 100,
             metadata_preview: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn grouped_attention_uses_explicit_key_and_value_widths_and_the_same_reserve() {
+        let mut metadata = qwen_metadata();
+        metadata.metadata_preview = attention_preview();
+        let mut snapshot = hardware(16, 5);
+        snapshot.memory.available_bytes = 2 * GIB + 3_200 * MIB;
+        let estimate = estimate_cpu_fit(&model(Some(metadata.clone())), &snapshot);
+        assert_eq!(estimate.kv_cache_bytes, 576 * MIB);
+        assert_eq!(estimate.fit, FitLabel::NotRecommended);
+        let reduced = estimate.smaller_context.unwrap();
+        assert_eq!(reduced.context_size, 2_048);
+        assert_eq!(reduced.estimated_ram_bytes, (2_300 + 512 + 288) * MIB);
+        assert_eq!(reduced.fit, FitLabel::Tight);
+        let low_ram = estimate_cpu_fit(&model(Some(metadata.clone())), &hardware(16, 4));
+        assert_eq!(
+            low_ram.smaller_context.unwrap().fit,
+            FitLabel::NotRecommended
+        );
+        metadata.context_length = Some(2_048);
+        let small = estimate_cpu_fit(&model(Some(metadata)), &snapshot);
+        assert_eq!(small.estimated_ram_bytes, reduced.estimated_ram_bytes);
+        assert!(small.smaller_context.is_none());
+    }
+
+    fn attention_preview() -> BTreeMap<String, serde_json::Value> {
+        [
+            ("block_count", 36),
+            ("embedding_length", 2_560),
+            ("attention.head_count", 32),
+            ("attention.head_count_kv", 8),
+            ("attention.key_length", 128),
+            ("attention.value_length", 128),
+        ]
+        .into_iter()
+        .map(|(field, value)| (format!("qwen3.{field}"), value.into()))
+        .collect()
+    }
+
+    #[test]
+    fn malformed_or_incomplete_attention_keeps_the_full_width_estimate() {
+        for (key, value) in [
+            ("head_count_kv", 0.into()),
+            ("head_count_kv", 7.into()),
+            ("head_count_kv", 64.into()),
+            ("value_length", serde_json::Value::Null),
+            ("key_length", u64::MAX.into()),
+            ("head_count", serde_json::json!([32])),
+        ] {
+            let mut metadata = qwen_metadata();
+            metadata.metadata_preview = attention_preview();
+            metadata
+                .metadata_preview
+                .insert(format!("qwen3.attention.{key}"), value);
+            let estimate = estimate_cpu_fit(&model(Some(metadata)), &hardware(32, 16));
+            assert_eq!(estimate.kv_cache_bytes, 1_440 * MIB);
+            assert!(estimate.smaller_context.is_none());
+        }
+    }
+
+    #[test]
+    fn pads_unaligned_slots_and_never_wraps_the_cache_estimate() {
+        assert_eq!(cache_bytes(100, 2_049), 100 * 2_304);
+        assert_eq!(cache_bytes(u64::MAX, 4_096), u64::MAX);
+        let mut metadata = qwen_metadata();
+        metadata.layer_count = Some(0);
+        let estimate = estimate_cpu_fit(&model(Some(metadata)), &hardware(32, 16));
+        assert_eq!(estimate.confidence, FitConfidence::Low);
+        assert!(estimate.smaller_context.is_none());
     }
 
     #[test]

@@ -128,6 +128,11 @@ export interface ModelFitEstimate {
   reservedRamBytes: number;
   weightBytes: number;
   kvCacheBytes: number;
+  smallerContext: {
+    contextSize: number;
+    estimatedRamBytes: number;
+    fit: ModelFitLabel;
+  } | null;
   runtimeOverheadBytes: number;
   headroomBytes: number;
   reason: string;

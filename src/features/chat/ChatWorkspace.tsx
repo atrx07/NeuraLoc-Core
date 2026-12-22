@@ -62,6 +62,7 @@ import {
   isModelFitBlocked,
   isSelectedModelReady,
   migrateModelPreference,
+  modelFitTitle,
   rememberedChatModelId,
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
@@ -1043,18 +1044,6 @@ function messageState(state: ChatGenerationState): LocalMessageState {
 function tokenMetric(value: number | null, approximate = false): string {
   if (value === null) return "--";
   return `${approximate ? "~" : ""}${value.toLocaleString()}`;
-}
-
-function modelFitTitle(estimate: ModelFitEstimate): string {
-  return [
-    estimate.reason,
-    `${formatBytes(estimate.weightBytes)} weights`,
-    `${formatBytes(estimate.kvCacheBytes)} KV cache at ${estimate.contextSize.toLocaleString()} context`,
-    `${formatBytes(estimate.runtimeOverheadBytes)} runtime overhead`,
-    `${formatBytes(estimate.availableRamBytes)} currently available`,
-    `${formatBytes(estimate.reservedRamBytes)} system reserve`,
-    `${estimate.confidence} confidence`,
-  ].join(" | ");
 }
 
 async function persistLastModelId(modelId: string | null): Promise<void> {

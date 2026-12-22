@@ -588,13 +588,18 @@ function demoModelFitEstimate(): ModelFitEstimate {
     fit: "excellent",
     confidence: "medium",
     contextSize: 4_096,
-    estimatedRamBytes: 4.3 * 1024 ** 3,
+    estimatedRamBytes: 2.3 * 1024 ** 3 + (576 + 512) * 1024 ** 2,
     availableRamBytes: 21.4 * 1024 ** 3,
     reservedRamBytes: 3.2 * 1024 ** 3,
     weightBytes: 2.3 * 1024 ** 3,
-    kvCacheBytes: 1.5 * 1024 ** 3,
+    kvCacheBytes: 576 * 1024 ** 2,
+    smallerContext: {
+      contextSize: 2_048,
+      estimatedRamBytes: 2.3 * 1024 ** 3 + (288 + 512) * 1024 ** 2,
+      fit: "excellent",
+    },
     runtimeOverheadBytes: 0.5 * 1024 ** 3,
-    headroomBytes: 13.9 * 1024 ** 3,
+    headroomBytes: (21.4 - 3.2 - 2.3) * 1024 ** 3 - (576 + 512) * 1024 ** 2,
     reason: "At least 30% estimated RAM headroom on the verified CPU route.",
   };
 }

@@ -137,6 +137,14 @@ pub enum FitConfidence {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ContextFit {
+    pub context_size: u32,
+    pub estimated_ram_bytes: u64,
+    pub fit: FitLabel,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelFitEstimate {
     pub model_id: String,
     pub route: String,
@@ -148,6 +156,7 @@ pub struct ModelFitEstimate {
     pub reserved_ram_bytes: u64,
     pub weight_bytes: u64,
     pub kv_cache_bytes: u64,
+    pub smaller_context: Option<ContextFit>,
     pub runtime_overhead_bytes: u64,
     pub headroom_bytes: u64,
     pub reason: String,
