@@ -71,7 +71,7 @@ describe("conversation history", () => {
   });
 
   it("restores the last chat by ID independently of the displayed summaries", async () => {
-    const detail = { conversation: { ...summary, id: "older", generationSettings: {} }, messages: [] };
+    const detail = { conversation: { ...summary, id: "older", projectVersionId: null, memoryVersionId: null, generationSettings: {} }, messages: [] };
     expect(await restoreConversation("older", async (id) => {
       expect(id).toBe("older");
       return detail;

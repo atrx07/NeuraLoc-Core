@@ -4,7 +4,7 @@
 
 System prompts are first-class, versioned documents. NeuraLoc-Core preserves imported text, makes every composed layer visible, and binds conversations to immutable prompt versions.
 
-Implementation status (2026-07-15): secure import/versioning, the management workspace, adjacent Chat selection, exact selected-version compilation, explicit prompt-change/new-conversation confirmation, and system-role submission are implemented. Native conversations persist and restore the exact selected prompt-version reference through the lazy history UI. Application tool-policy, project, memory, metadata-precedence, and full layer-inspector flows remain planned.
+Implementation status (2026-12-22): secure import/versioning, the management workspace, adjacent Chat selection, exact selected-version compilation, explicit prompt-change/new-conversation confirmation, and system-role submission are implemented. Native conversations persist and restore the exact selected prompt-version reference through the lazy history UI. The Chat inspector composes user, project and memory versions from the library. New conversation clears project and memory. Branches keep all three bindings. Memory is explicit, not automatically retrieved. Application tool policy and metadata precedence remain planned.
 
 ## Import format
 
@@ -68,7 +68,7 @@ The Rust compiler accepts optional `versionId`, `projectVersionId` and `memoryVe
 
 The Chat toolbar always shows adjacent model and system-prompt selectors. A conversation stores both `prompt_profile_id` indirectly through `prompt_version_id` and the exact immutable version ID.
 
-Changing prompts in an existing conversation offers three explicit actions:
+Currently changing prompts offers a new conversation or cancellation. The full design calls for three explicit actions:
 
 - Apply the new version from the next user message and record a prompt-change marker.
 - Start a new conversation with the selected version.

@@ -26,7 +26,7 @@ Status: in progress. Local GGUF indexing, verified CPU runtime lifecycle with bo
 
 ## Phase 3: Prompt Library
 
-Status: in progress. Secure Markdown/text import, immutable versions, search, pinning, duplication, editor, export, adjacent Chat selection, explicit mid-chat change handling, durable backend prompt-version binding, and history restoration are implemented. The future multi-layer compiled prompt inspector remains pending.
+Status: in progress. Secure Markdown/text import, immutable versions, search, pinning, duplication, editor, export, adjacent Chat selection, explicit mid-chat change handling, durable backend prompt-version binding, and history restoration are implemented. The compiled prompt inspector supports optional user, project and memory versions. Activated tool policy, metadata precedence and additional mid-chat change options remain pending.
 
 - Markdown/text import, drag/drop, YAML parsing, immutable versions.
 - Search, tags, collections, favorites, editor, export.

@@ -31,6 +31,7 @@ import type {
   PromptMutationOutcome,
   PromptSummary,
   PromptVersionRecord,
+  PromptVersionIds,
   StartChatGenerationRequest,
 } from "../types/domain";
 
@@ -461,13 +462,20 @@ export const bridge = {
     return invoke<PromptExport>("export_prompt", { request: { versionId, mode } });
   },
 
-  async compilePrompt(versionId: string): Promise<CompiledPrompt> {
+  async compilePrompt({ promptVersionId: versionId, projectVersionId, memoryVersionId }: PromptVersionIds): Promise<CompiledPrompt> {
     if (!isTauri()) {
       const prompt = demoPromptVersion();
-      if (versionId !== prompt.id) throw new Error("The demo prompt version was not found.");
-      return { versionId, content: prompt.content, estimatedTokens: Math.ceil(prompt.content.length / 4), approximate: true };
+      const sources = { user: versionId, project: projectVersionId, memory: memoryVersionId };
+      const layers = (["user", "project", "memory"] as const).flatMap((kind) => {
+        if (!sources[kind]) return [];
+        if (sources[kind] !== prompt.id) throw new Error("The demo prompt version was not found.");
+        return [{ kind, versionId: prompt.id, version: prompt.version, name: demoPromptSummary().stableName,
+          content: prompt.content, estimatedTokens: Math.ceil(prompt.content.length / 4) }];
+      });
+      const content = layers.map((layer) => layer.content).join("\n\n");
+      return { versionId, layers, content, estimatedTokens: Math.ceil(content.length / 4), approximate: true };
     }
-    return invoke<CompiledPrompt>("compile_prompt", { request: { versionId } });
+    return invoke<CompiledPrompt>("compile_prompt", { request: { versionId, projectVersionId, memoryVersionId } });
   },
 
   async confirmDeletePrompt(name: string): Promise<boolean> {
@@ -695,6 +703,8 @@ function demoConversationDetail(): ConversationDetail {
   return {
     conversation: {
       ...conversation,
+      projectVersionId: null,
+      memoryVersionId: null,
       generationSettings: { maxOutputTokens: 1024 },
     },
     messages: [

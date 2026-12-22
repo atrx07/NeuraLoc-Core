@@ -41,6 +41,7 @@ import type {
   ModelFitEstimate,
   ModelRecord,
   PromptSummary,
+  PromptVersionIds,
 } from "../../types/domain";
 import { calculateChatMetrics } from "./chat-metrics";
 import {
@@ -66,7 +67,8 @@ import {
   modelFitTitle,
   rememberedChatModelId,
 } from "./model-selection";
-import { chatMessagesWithSystemPrompt, rememberedPrompt } from "./prompt-selection";
+import { chatMessagesWithSystemPrompt, promptIds, promptLabel, rememberedPrompt, userPromptOnly } from "./prompt-selection";
+import { PromptInspector } from "./PromptInspector";
 import { formatBytes } from "../../utils/format";
 import { MemoryRetryButton } from "../models/MemoryRetryButton";
 import { lastLoadLabel, modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
@@ -74,11 +76,6 @@ import { lastLoadLabel, modelAdvisory, modelBlock, runtimeBlock } from "../model
 const LAST_PROMPT_KEY = "neuraloc.lastPromptVersionId";
 const LAST_CONVERSATION_KEY = "neuraloc.lastConversationId";
 const AUTO_SCROLL_THRESHOLD_PX = 48;
-
-interface PromptBinding extends CompiledPrompt {
-  stableName: string;
-  version: number;
-}
 
 export function ChatWorkspace() {
   const activeView = useAppStore((state) => state.activeView);
@@ -95,7 +92,9 @@ export function ChatWorkspace() {
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
   const [preferredModelId, setPreferredModelId] = useState<string | null>(null);
   const [conversationModelId, setConversationModelId] = useState<string | null>(null);
-  const [selectedPrompt, setSelectedPrompt] = useState<PromptBinding | null>(null);
+  const [selectedPrompt, setSelectedPrompt] = useState<CompiledPrompt | null>(null);
+  const [inspectingPrompt, setInspectingPrompt] = useState(false);
+  const userLayer = selectedPrompt?.layers.find((layer) => layer.kind === "user");
   const [modelOperation, setModelOperation] = useState<"load" | "stop" | null>(null);
   const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID());
   const [messages, setMessages] = useState<LocalMessage[]>([]);
@@ -146,19 +145,13 @@ export function ChatWorkspace() {
       setRuntimeStatus(status);
       const detail = await restoreConversation(readLastConversationId(), bridge.getConversation);
       if (detail) {
+        const restoredPrompt = await compileSelection(detail.conversation);
         setOpenedSummary(conversationSummaryFromDetail(detail));
         setConversationId(detail.conversation.id);
         setMessages(localMessagesFromConversation(detail.messages));
         setMaxOutputTokens(conversationMaxOutputTokens(detail.conversation.generationSettings));
         setActiveBranchSourceId(detail.conversation.sourceConversationId);
         setConversationModelId(detail.conversation.modelId);
-        const restoredPrompt = detail.conversation.promptVersionId
-          ? await compilePromptVersion(
-              detail.conversation.promptVersionId,
-              detail.conversation.promptName ?? "Saved prompt",
-              detail.conversation.promptVersion ?? 1,
-            )
-          : null;
         setSelectedPrompt(restoredPrompt);
         writeLastPromptId(restoredPrompt?.versionId ?? null);
         return;
@@ -166,7 +159,7 @@ export function ChatWorkspace() {
       writeLastConversationId(null);
       setActiveBranchSourceId(null);
       const prompt = rememberedPrompt(availablePrompts, readLastPromptId());
-      if (prompt) setSelectedPrompt(await compilePromptBinding(prompt));
+      if (prompt) setSelectedPrompt(await compileSelection({ ...promptIds(null), promptVersionId: prompt.latestVersionId }));
     } catch (caught) {
       setError(errorMessage(caught, "Chat could not load local models and prompts."));
     } finally {
@@ -332,7 +325,7 @@ export function ChatWorkspace() {
   const activeConversation = listedConversation ?? (openedSummary?.id === conversationId ? openedSummary : null);
   const runtimeIssue = runtimeBlock(runtimeStatus);
   const runtimeAvailable = !runtimeIssue;
-  const modelReady = runtimeAvailable && !modelOperation && !!selectedModel && !modelBlock(selectedModel)
+  const modelReady = !loading && runtimeAvailable && !modelOperation && !!selectedModel && !modelBlock(selectedModel)
     && isSelectedModelReady(selectedModelId, runtimeStatus);
   const generating = activeJobId !== null;
   const chatMetrics = useMemo(
@@ -358,13 +351,7 @@ export function ChatWorkspace() {
     setError(null);
     try {
       const detail = await bridge.getConversation(summary.id);
-      const restoredPrompt = detail.conversation.promptVersionId
-        ? await compilePromptVersion(
-            detail.conversation.promptVersionId,
-            detail.conversation.promptName ?? "Saved prompt",
-            detail.conversation.promptVersion ?? 1,
-          )
-        : null;
+      const restoredPrompt = await compileSelection(detail.conversation);
       setOpenedSummary(conversationSummaryFromDetail(detail));
       setConversationId(detail.conversation.id);
       setMessages(localMessagesFromConversation(detail.messages));
@@ -424,6 +411,7 @@ export function ChatWorkspace() {
       await bridge.deleteConversation(summary.id);
       if (summary.id === conversationId) {
         setConversationModelId(null);
+        setSelectedPrompt(userPromptOnly(selectedPrompt));
         setConversationId(crypto.randomUUID());
         setMessages([]);
         setMaxOutputTokens(1024);
@@ -489,24 +477,28 @@ export function ChatWorkspace() {
       setActiveView("prompts");
       return;
     }
-    const summary = value === "none"
-      ? null
-      : prompts.find((prompt) => prompt.latestVersionId === value) ?? null;
-    if (value !== "none" && !summary) return;
-    if (selectedPrompt?.versionId === value || (!selectedPrompt && value === "none")) return;
+    const promptVersionId = value === "none" ? null : value;
+    if ((selectedPrompt?.versionId ?? null) === promptVersionId) return;
+    setLoading(true);
     setError(null);
     try {
-      const binding = summary ? await compilePromptBinding(summary) : null;
-      if (messages.length > 0) {
-        const confirmed = await bridge.confirmPromptConversationChange(binding?.stableName ?? "no custom prompt");
-        if (!confirmed) return;
-        await newConversation();
-      }
-      setSelectedPrompt(binding);
-      writeLastPromptId(binding?.versionId ?? null);
+      await applyPrompt(await compileSelection({ ...promptIds(selectedPrompt), promptVersionId }));
     } catch (caught) {
       setError(errorMessage(caught, "The selected prompt version could not be compiled."));
+    } finally {
+      setLoading(false);
     }
+  }
+
+  async function applyPrompt(binding: CompiledPrompt | null) {
+    if (messages.length || conversationModelId) {
+      if (!await bridge.confirmPromptConversationChange(binding ? promptLabel(binding) : "no custom prompt")) return;
+      await newConversation();
+    }
+    setSelectedPrompt(binding);
+    writeLastPromptId(binding?.versionId ?? null);
+    setInspectingPrompt(false);
+    setError(null);
   }
 
   async function loadModel(model: ModelRecord, retrySessionId?: string) {
@@ -611,7 +603,7 @@ export function ChatWorkspace() {
         userMessageId: userMessage.id,
         messageId: assistantMessageId,
         sessionId: runtimeStatus.sessionId,
-        promptVersionId: selectedPrompt?.versionId ?? null,
+        ...promptIds(selectedPrompt),
         messages: requestMessages,
         maxOutputTokens: targetMaxOutputTokens,
       });
@@ -714,6 +706,7 @@ export function ChatWorkspace() {
 
   async function newConversation() {
     if (activeJobId) await cancelGeneration();
+    setSelectedPrompt(userPromptOnly(selectedPrompt));
     setConversationModelId(null);
     setConversationId(crypto.randomUUID());
     autoScrollToBottom.current = true;
@@ -773,12 +766,14 @@ export function ChatWorkspace() {
       : "Select and load a model to begin";
 
   return <div className="chat-layout">
+    {inspectingPrompt && <PromptInspector selected={selectedPrompt} prompts={prompts}
+      onClose={() => setInspectingPrompt(false)} onApply={applyPrompt} />}
     <aside className={`conversation-rail ${historyOpen ? "open" : ""}`}>
       <button className="new-chat-button" disabled={loading} onClick={() => void newConversation()} type="button"><Plus size={17} /> New conversation</button>
       <div className="rail-search"><Search size={15} /><input aria-label="Search conversations" maxLength={200} onChange={(event) => setHistoryRequest({ query: event.target.value, page: 0 })} placeholder="Search conversations" value={conversationSearch} /></div>
       <div className="conversation-list" ref={historyList} aria-busy={historyLoading}>
         {messages.length > 0 && !listedConversation && !conversationSearch && <div className="conversation-entry active transient">
-          <button className="conversation-item active" onClick={() => setHistoryOpen(false)} type="button"><span>{activeConversation?.title ?? "Current conversation"}</span><small>{selectedModel?.displayName ?? activeConversation?.modelName ?? "Local chat"}{selectedPrompt ? ` / ${selectedPrompt.stableName} v${selectedPrompt.version}` : ""}</small></button>
+          <button className="conversation-item active" onClick={() => setHistoryOpen(false)} type="button"><span>{activeConversation?.title ?? "Current conversation"}</span><small>{selectedModel?.displayName ?? activeConversation?.modelName ?? "Local chat"}{selectedPrompt ? ` / ${promptLabel(selectedPrompt)}` : ""}</small></button>
         </div>}
         {conversations.map((summary) => <div className={`conversation-entry ${summary.id === conversationId ? "active" : ""}`} key={summary.id}>
           {renamingConversationId === summary.id
@@ -863,16 +858,21 @@ export function ChatWorkspace() {
         </select></label>
         <label>System prompt<select
           aria-label="System prompt"
-          disabled={loading || generating}
+          disabled={loading || generating || !!messageOperation}
           onChange={(event) => void selectPrompt(event.target.value)}
           value={selectedPrompt?.versionId ?? "none"}
         >
-          <option value="none">No custom prompt</option>
-          {selectedPrompt && !prompts.some((prompt) => prompt.latestVersionId === selectedPrompt.versionId)
-            && <option value={selectedPrompt.versionId}>{selectedPrompt.stableName} / v{selectedPrompt.version} (bound)</option>}
+          <option value="none">{selectedPrompt && !userLayer ? "No base prompt" : "No custom prompt"}</option>
+          {userLayer && !prompts.some((prompt) => prompt.latestVersionId === userLayer.versionId)
+            && <option value={userLayer.versionId}>{userLayer.name} / v{userLayer.version} (bound)</option>}
           {prompts.map((prompt) => <option key={prompt.latestVersionId} value={prompt.latestVersionId}>{prompt.pinned ? "Pinned - " : ""}{prompt.stableName} / v{prompt.latestVersion}</option>)}
           <option value="manage">Manage prompt library...</option>
         </select></label>
+        <button className="icon-button layer-toggle" type="button" aria-label="Compiled prompt"
+          title="Inspect and edit prompt layers" disabled={loading || generating || !!messageOperation}
+          onClick={() => setInspectingPrompt(true)}>
+          <Layers3 size={16} />{selectedPrompt && <small>{selectedPrompt.layers.length}</small>}
+        </button>
         {selectedModelFit && <div
           className={`chat-model-fit ${activeFit?.fit ?? selectedModelFit.fit}`}
           title={modelFitTitle(selectedModelFit)}
@@ -984,7 +984,7 @@ export function ChatWorkspace() {
         <div title="Current generation state"><Activity size={13} /><span>{generating ? "Generating" : modelOperation === "load" ? "Loading" : modelReady ? "Ready" : "Idle"}</span></div>
         <div title="Tokens in the latest response"><span>Output</span><strong>{tokenMetric(chatMetrics.outputTokens, chatMetrics.outputApproximate)}</strong></div>
         {activeBranchSourceId && <div title="This conversation is an independent durable branch"><GitBranch size={13} /><span>Branch</span></div>}
-        <div className="prompt-route" title="Immutable system prompt bound to this conversation"><FileText size={13} /><span>Prompt</span><strong>{selectedPrompt ? `${selectedPrompt.stableName} v${selectedPrompt.version}` : "None"}</strong></div>
+        <div className="prompt-route" title={selectedPrompt?.layers.map((layer) => `${layer.kind}: ${layer.name} v${layer.version}`).join("\n") ?? "No system message"}><FileText size={13} /><span>Prompt</span><strong>{promptLabel(selectedPrompt)}</strong></div>
         <div className="speed-status" title="Latest measured generation speed"><span>Speed</span><strong>{chatMetrics.tokensPerSecond && chatMetrics.tokensPerSecond > 0 ? `${chatMetrics.tokensPerSecond.toFixed(1)} tok/s` : "--"}</strong></div>
         <div className="runtime-route" title="Active inference route and backend build"><Cpu size={13} /><span>{runtimeActive ? `CPU / ${runtimeStatus?.backendVersion ?? "llama.cpp"}` : "CPU / offline"}</span></div>
       </div>
@@ -1073,20 +1073,9 @@ async function persistLastModelId(modelId: string | null): Promise<void> {
   }
 }
 
-async function compilePromptBinding(prompt: PromptSummary): Promise<PromptBinding> {
-  return compilePromptVersion(prompt.latestVersionId, prompt.stableName, prompt.latestVersion);
-}
-
-async function compilePromptVersion(versionId: string, stableName: string, version: number): Promise<PromptBinding> {
-  const compiled = await bridge.compilePrompt(versionId);
-  if (new Blob([compiled.content]).size > 256 * 1024) {
-    throw new Error("This prompt exceeds the current 256 KiB chat system-message limit.");
-  }
-  return {
-    ...compiled,
-    stableName,
-    version,
-  };
+async function compileSelection(ids: PromptVersionIds): Promise<CompiledPrompt | null> {
+  if (!ids.promptVersionId && !ids.projectVersionId && !ids.memoryVersionId) return null;
+  return bridge.compilePrompt(ids);
 }
 
 function readLastConversationId(): string | null {

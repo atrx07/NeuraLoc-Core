@@ -278,13 +278,18 @@ export interface ChatMessageInput {
 
 export type ChatGenerationState = "started" | "completed" | "cancelled" | "failed";
 
-export interface StartChatGenerationRequest {
+export interface PromptVersionIds {
+  promptVersionId: string | null;
+  projectVersionId: string | null;
+  memoryVersionId: string | null;
+}
+
+export interface StartChatGenerationRequest extends PromptVersionIds {
   jobId: string;
   conversationId: string;
   userMessageId: string;
   messageId: string;
   sessionId: string;
-  promptVersionId: string | null;
   messages: ChatMessageInput[];
   maxOutputTokens: number;
 }
@@ -359,7 +364,7 @@ export interface ConversationSummary {
   updatedAt: string;
 }
 
-export interface ConversationRecord extends Omit<ConversationSummary, "messageCount"> {
+export interface ConversationRecord extends Omit<ConversationSummary, "messageCount">, PromptVersionIds {
   generationSettings: Record<string, unknown>;
 }
 
@@ -450,8 +455,18 @@ export interface PromptExport {
   content: string;
 }
 
-export interface CompiledPrompt {
+export interface CompiledLayer {
+  kind: "user" | "project" | "memory";
   versionId: string;
+  name: string;
+  version: number;
+  content: string;
+  estimatedTokens: number;
+}
+
+export interface CompiledPrompt {
+  versionId: string | null;
+  layers: CompiledLayer[];
   content: string;
   estimatedTokens: number;
   approximate: boolean;

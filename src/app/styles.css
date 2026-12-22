@@ -150,6 +150,26 @@ p { color: var(--muted); line-height: 1.55; }
 .chat-controls label { width: min(220px, 31%); color: var(--subtle); font-size: 9px; font-weight: 700; text-transform: uppercase; }
 .chat-controls select { width: 100%; height: 31px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--input); color: var(--text); font-size: 11px; text-transform: none; }
 .chat-controls .icon-button { margin-left: auto; }
+.chat-controls label { min-width: 0; }
+.chat-controls .layer-toggle { margin-left: 0; position: relative; height: 31px; }
+.layer-toggle small { position: absolute; right: -4px; top: -5px; min-width: 15px; line-height: 15px; background: var(--accent); color: #071513; border-radius: 5px; font-size: 10px; }
+.prompt-inspector { width: min(570px, calc(100% - 28px)); max-height: calc(100% - 42px); padding: 0; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; }
+.prompt-inspector[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.prompt-inspector::backdrop { background: rgb(0 0 0 / 52%); }
+.prompt-inspector header, .prompt-inspector footer { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
+.prompt-inspector header { border-bottom: 1px solid var(--border); }
+.prompt-inspector header > svg, .prompt-layer summary { color: var(--accent-strong); }
+.prompt-inspector h2 { flex: 1; font-size: 16px; margin: 0; }
+.prompt-inspector section { overflow: auto; padding: 4px 18px 18px; font-size: 12px; }
+.prompt-layer { border-bottom: 1px solid var(--border-soft); padding: 11px 0; }
+.prompt-layer label { display: grid; grid-template-columns: minmax(118px, 1fr) minmax(0, 2fr); align-items: center; gap: 8px; }
+.prompt-layer select { min-width: 0; height: 32px; padding: 0 8px; color: var(--text); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
+.prompt-layer summary { cursor: pointer; width: fit-content; padding: 5px 0; font-size: 11px; }
+.prompt-layer code, .prompt-inspector h3 small, .prompt-inspector p { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.prompt-inspector p[role="alert"] { color: var(--danger); }
+.prompt-inspector h3 { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 0 8px; font-size: 13px; }
+.prompt-inspector pre { margin: 6px 0 0; padding: 10px; font: 12px/1.55 Consolas, monospace; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; background: var(--input); border-radius: 4px; }
+.prompt-inspector footer { border-top: 1px solid var(--border); justify-content: flex-end; }
 .chat-model-fit { min-width: 104px; height: 31px; display: flex; align-items: center; gap: 7px; color: var(--muted); }
 .chat-model-fit > span { min-width: 0; display: grid; gap: 1px; }
 .chat-model-fit strong, .chat-model-fit small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
