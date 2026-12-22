@@ -1,6 +1,9 @@
 use serde::Serialize;
 use thiserror::Error;
 
+pub const MEMORY_ERROR: &str =
+    "llama.cpp ran out of memory. Free RAM or load a smaller model, then retry.";
+
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("The metadata database could not be opened: {0}")]
@@ -33,6 +36,8 @@ pub enum AppError {
     EnginePackage(String),
     #[error("The inference engine operation failed: {0}")]
     Engine(String),
+    #[error("{MEMORY_ERROR}")]
+    EngineOutOfMemory,
     #[error("The operation was cancelled: {0}")]
     Cancelled(String),
     #[error("The operation could not be completed: {0}")]
@@ -108,6 +113,10 @@ impl From<AppError> for IpcError {
             AppError::Engine(_) => (
                 "engine_error",
                 "Check the model, runtime status, and retained engine logs, then retry.",
+            ),
+            AppError::EngineOutOfMemory => (
+                "engine_out_of_memory",
+                "Free RAM or select a smaller GGUF model before retrying.",
             ),
             AppError::Cancelled(_) => ("cancelled", "Start another operation when you are ready."),
             AppError::Operation(_) => (

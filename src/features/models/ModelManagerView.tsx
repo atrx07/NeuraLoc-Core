@@ -286,7 +286,8 @@ export function ModelManagerView() {
       try {
         const status = await bridge.getEngineStatus();
         setRuntimeStatus(status);
-        if (status.lifecycle === "stopped") {
+        const memoryFailure = caught && typeof caught === "object" && "code" in caught && caught.code === "engine_out_of_memory";
+        if (status.lifecycle === "stopped" && !memoryFailure) {
           setNotice("Model loading was cancelled. Retained logs are still available.");
         } else {
           setError(errorMessage(caught, "The model could not be loaded into llama.cpp."));

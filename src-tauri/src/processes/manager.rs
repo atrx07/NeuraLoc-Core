@@ -86,11 +86,12 @@ impl ProcessManager {
             .map_err(|error| AppError::Process(format!("could not start {label}: {error}")))?;
         let id = Uuid::new_v4().to_string();
         let logs = Arc::new(ParkingMutex::new(VecDeque::with_capacity(MAX_LOG_LINES)));
+        let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            Self::capture(stdout, Arc::clone(&logs), "stdout");
+            readers.push(Self::capture(stdout, Arc::clone(&logs), "stdout"));
         }
         if let Some(stderr) = child.stderr.take() {
-            Self::capture(stderr, Arc::clone(&logs), "stderr");
+            readers.push(Self::capture(stderr, Arc::clone(&logs), "stderr"));
         }
         let (control, receiver) = mpsc::channel(1);
         let record = Arc::new(ProcessRecord {
@@ -107,7 +108,7 @@ impl ProcessManager {
             control,
         });
         processes.insert(id.clone(), Arc::clone(&record));
-        tauri::async_runtime::spawn(Self::supervise(child, record, receiver));
+        tauri::async_runtime::spawn(Self::supervise(child, record, receiver, readers));
         Ok(id)
     }
 
@@ -115,9 +116,17 @@ impl ProcessManager {
         mut child: Child,
         record: Arc<ProcessRecord>,
         mut receiver: mpsc::Receiver<ProcessControl>,
+        readers: Vec<tauri::async_runtime::JoinHandle<()>>,
     ) {
         tokio::select! {
             result = child.wait() => {
+                // Include final stderr diagnostics before publishing the exit. An inherited
+                // pipe in another process must not delay shutdown indefinitely.
+                let _ = timeout(Duration::from_millis(150), async {
+                    for reader in readers {
+                        let _ = reader.await;
+                    }
+                }).await;
                 finish_process(&record, result, false);
             }
             control = receiver.recv() => {
@@ -150,7 +159,11 @@ impl ProcessManager {
         }
     }
 
-    fn capture<R>(reader: R, buffer: Arc<ParkingMutex<VecDeque<String>>>, stream: &'static str)
+    fn capture<R>(
+        reader: R,
+        buffer: Arc<ParkingMutex<VecDeque<String>>>,
+        stream: &'static str,
+    ) -> tauri::async_runtime::JoinHandle<()>
     where
         R: tokio::io::AsyncRead + Unpin + Send + 'static,
     {
@@ -182,7 +195,7 @@ impl ProcessManager {
                     truncated = false;
                 }
             }
-        });
+        })
     }
 
     pub async fn stop(&self, id: &str) -> AppResult<()> {
@@ -229,6 +242,12 @@ impl ProcessManager {
             std::panic::resume_unwind(error.into_panic());
         }
         assert_eq!(remaining, 0, "test left a child running");
+    }
+
+    #[cfg(test)]
+    pub async fn inject_test_stderr(&self, id: &str, diagnostic: &[u8]) {
+        let record = self.processes.lock().await[id].clone();
+        push_log_line(&record.logs, "stderr", diagnostic, false);
     }
 
     #[cfg(test)]
@@ -543,7 +562,10 @@ mod tests {
         println!("fixture ready");
         eprintln!("token=fixture-secret");
         match std::env::var("NEURALOC_PROCESS_FIXTURE_MODE").as_deref() {
-            Ok("crash") => std::process::exit(17),
+            Ok("crash") => {
+                eprint!("fatal: out of memory");
+                std::process::exit(17)
+            }
             Ok("wait") => std::thread::sleep(Duration::from_secs(30)),
             _ => {}
         }
@@ -628,6 +650,11 @@ mod tests {
         let summary = wait_for_terminal(&manager, &id).await;
         assert_eq!(summary.state, EngineLifecycle::Crashed);
         assert_eq!(summary.exit_code, Some(17));
+        assert!(manager
+            .logs(&id)
+            .await
+            .iter()
+            .any(|line| line == "[stderr] fatal: out of memory"));
     }
 
     #[test]

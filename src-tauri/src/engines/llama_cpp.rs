@@ -2,7 +2,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -51,6 +54,7 @@ struct ActiveSession {
     model_path: PathBuf,
     backend_version: String,
     context_size: u32,
+    memory_failure: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -159,6 +163,17 @@ impl LlamaCppEngine {
         self.active_jobs.lock().await.len()
     }
 
+    pub(crate) async fn memory_failure(&self, session_id: &str) -> bool {
+        let Some(session) = self.state.lock().await.session.clone() else {
+            return false;
+        };
+        if session.session_id != session_id {
+            return false;
+        }
+        session.memory_failure.load(Ordering::Relaxed)
+            || memory_failure_in_logs(&self.processes.logs(&session.process_id).await)
+    }
+
     async fn wait_until_ready(&self, session: &ActiveSession) -> AppResult<()> {
         let deadline = tokio::time::Instant::now() + STARTUP_TIMEOUT;
         loop {
@@ -254,6 +269,9 @@ impl LlamaCppEngine {
         summary: &ProcessSummary,
     ) -> AppError {
         let logs = self.processes.logs(&session.process_id).await;
+        if memory_failure_in_logs(&logs) {
+            return AppError::EngineOutOfMemory;
+        }
         let detail = logs
             .last()
             .cloned()
@@ -285,21 +303,7 @@ impl LlamaCppEngine {
         if !response.status().is_success() {
             let status = response.status();
             let body = bounded_body(response).await?;
-            let detail = serde_json::from_slice::<Value>(&body)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| String::from_utf8_lossy(&body).trim().to_owned());
-            return Err(AppError::Engine(if detail.is_empty() {
-                format!("llama.cpp chat returned HTTP {status}")
-            } else {
-                format!("llama.cpp chat returned HTTP {status}: {detail}")
-            }));
+            return Err(http_failure("chat", status, &body));
         }
 
         let content_type = response
@@ -337,9 +341,7 @@ impl LlamaCppEngine {
                     done = true;
                     break;
                 }
-                let event: Value = serde_json::from_str(&data).map_err(|error| {
-                    AppError::Engine(format!("llama.cpp returned invalid stream JSON: {error}"))
-                })?;
+                let event = parse_stream_event(&data)?;
                 update_usage(&event, &mut usage);
                 if let Some(text) = stream_text(&event) {
                     generated_bytes = generated_bytes.saturating_add(text.len());
@@ -363,9 +365,7 @@ impl LlamaCppEngine {
             if data == "[DONE]" {
                 done = true;
             } else {
-                let event: Value = serde_json::from_str(&data).map_err(|error| {
-                    AppError::Engine(format!("llama.cpp returned invalid stream JSON: {error}"))
-                })?;
+                let event = parse_stream_event(&data)?;
                 update_usage(&event, &mut usage);
             }
         }
@@ -494,10 +494,8 @@ impl InferenceEngine for LlamaCppEngine {
                     SpawnOptions { environment },
                 )
                 .await?;
-            self.processes
-                .set_state(&process_id, EngineLifecycle::LoadingModel)
-                .await?;
             let session = ActiveSession {
+                memory_failure: Arc::new(AtomicBool::new(false)),
                 session_id: Uuid::new_v4().to_string(),
                 process_id: process_id.clone(),
                 endpoint: format!("http://127.0.0.1:{port}"),
@@ -507,6 +505,16 @@ impl InferenceEngine for LlamaCppEngine {
                 context_size,
             };
             self.state.lock().await.session = Some(session.clone());
+            if let Err(error) = self
+                .processes
+                .set_state(&process_id, EngineLifecycle::LoadingModel)
+                .await
+            {
+                if memory_failure_in_logs(&self.processes.logs(&process_id).await) {
+                    return Err(AppError::EngineOutOfMemory);
+                }
+                return Err(error);
+            }
 
             // Do not drop the spawn future: an owned child must always reach cleanup.
             let readiness = if let Some(cancel) = &mut request.cancel_recovery {
@@ -540,6 +548,9 @@ impl InferenceEngine for LlamaCppEngine {
                         .processes
                         .stop_with_grace(&process_id, Duration::from_millis(250))
                         .await;
+                    if !matches!(error, AppError::Cancelled(_)) && memory_failure_in_logs(&logs) {
+                        return Err(AppError::EngineOutOfMemory);
+                    }
                     if bind_failed && !matches!(error, AppError::Cancelled(_)) {
                         last_bind_error = Some(error);
                         continue;
@@ -652,12 +663,11 @@ impl ChatEngine for LlamaCppEngine {
         if !response.status().is_success() {
             let status = response.status();
             let body = bounded_body(response).await?;
-            let detail = String::from_utf8_lossy(&body).trim().to_owned();
-            return Err(AppError::Engine(if detail.is_empty() {
-                format!("llama.cpp token counting returned HTTP {status}")
-            } else {
-                format!("llama.cpp token counting returned HTTP {status}: {detail}")
-            }));
+            let error = http_failure("token counting", status, &body);
+            if matches!(error, AppError::EngineOutOfMemory) {
+                session.memory_failure.store(true, Ordering::Relaxed);
+            }
+            return Err(error);
         }
         parse_token_count(&bounded_body(response).await?)
     }
@@ -710,6 +720,11 @@ impl ChatEngine for LlamaCppEngine {
         let result = self
             .run_generation(&session, &request, sink, receiver)
             .await;
+        if matches!(result, Err(AppError::EngineOutOfMemory)) {
+            session.memory_failure.store(true, Ordering::Relaxed);
+        } else if result.is_ok() {
+            session.memory_failure.store(false, Ordering::Relaxed);
+        }
         self.active_jobs.lock().await.remove(&request.job_id);
         if self
             .processes
@@ -783,6 +798,98 @@ fn parse_sse_data_line(line: &[u8]) -> AppResult<Option<String>> {
         return Ok(None);
     };
     Ok(Some(data.strip_prefix(' ').unwrap_or(data).to_owned()))
+}
+
+fn memory_diagnostic(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    [
+        "out of memory",
+        "out_of_memory",
+        "std::bad_alloc",
+        "cannot allocate memory",
+        "failed to allocate memory",
+        "failed to allocate buffer",
+        "failed to allocate compute",
+        "failed to allocate cpu buffer",
+        "failed to allocate kv",
+        "bad allocation",
+        "not enough memory",
+        "paging file is too small",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn memory_failure_in_logs(lines: &[String]) -> bool {
+    // Inspect recent backend diagnostics only, never generated text or request payloads.
+    lines.iter().rev().take(32).any(|line| {
+        let Some(detail) = line.strip_prefix("[stderr] ") else {
+            return false;
+        };
+        let lower = detail.trim_start().to_ascii_lowercase();
+        let diagnostic = [
+            "ggml",
+            "llama",
+            "error:",
+            "fatal",
+            "terminate called",
+            "what():",
+            "std::bad_alloc",
+            "out of memory",
+            "failed to allocate",
+            "cannot allocate memory",
+            "srv ",
+            "common_init",
+            "main:",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix));
+        diagnostic
+            && !lower.contains("prompt")
+            && !lower.contains("messages")
+            && memory_diagnostic(detail)
+    })
+}
+
+fn error_detail(value: &Value) -> Option<&str> {
+    value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("error").and_then(Value::as_str))
+        .or_else(|| value.get("message").and_then(Value::as_str))
+}
+
+fn http_failure(operation: &str, status: StatusCode, body: &[u8]) -> AppError {
+    let json = serde_json::from_slice::<Value>(body).ok();
+    let text = String::from_utf8_lossy(body);
+    let detail = match &json {
+        Some(value) => error_detail(value).unwrap_or_default(),
+        None => text.trim(),
+    };
+    if memory_diagnostic(detail) {
+        return AppError::EngineOutOfMemory;
+    }
+    AppError::Engine(if detail.is_empty() {
+        format!("llama.cpp {operation} returned HTTP {status}")
+    } else {
+        format!("llama.cpp {operation} returned HTTP {status}: {detail}")
+    })
+}
+
+fn parse_stream_event(data: &str) -> AppResult<Value> {
+    let event: Value = serde_json::from_str(data).map_err(|error| {
+        AppError::Engine(format!("llama.cpp returned invalid stream JSON: {error}"))
+    })?;
+    if event.get("error").is_some_and(|error| !error.is_null()) {
+        let detail = error_detail(&event).unwrap_or("unknown error");
+        if memory_diagnostic(detail) {
+            return Err(AppError::EngineOutOfMemory);
+        }
+        return Err(AppError::Engine(format!(
+            "llama.cpp stream failed: {detail}"
+        )));
+    }
+    Ok(event)
 }
 
 fn stream_text(event: &Value) -> Option<&str> {
@@ -1106,6 +1213,59 @@ mod tests {
         assert!(validate_props_identity(&props, &model, "b9986").is_ok());
         assert!(validate_props_identity(&props, &model, "b9985").is_err());
         let _ = std::fs::remove_file(model);
+    }
+
+    #[test]
+    fn classifies_memory_errors_without_echoing_backend_details() {
+        for body in [
+            r#"{"error":{"message":"Failed to allocate CPU buffer for private.gguf"}}"#,
+            "Cannot allocate memory",
+            r#"{"error":"std::bad_alloc"}"#,
+        ] {
+            let error = http_failure("chat", StatusCode::INTERNAL_SERVER_ERROR, body.as_bytes());
+            let ipc = crate::errors::IpcError::from(error);
+            assert_eq!(ipc.code, "engine_out_of_memory");
+            assert!(!ipc.message.contains("private.gguf"));
+        }
+        let context =
+            br#"{"error":{"message":"context length exceeded"},"prompt":"out of memory"}"#;
+        assert!(matches!(
+            http_failure("token counting", StatusCode::BAD_REQUEST, context),
+            AppError::Engine(_)
+        ));
+    }
+
+    #[test]
+    fn only_explicit_stream_errors_fail_generation() {
+        let text =
+            parse_stream_event(r#"{"choices":[{"delta":{"content":"out of memory"}}]}"#).unwrap();
+        assert_eq!(stream_text(&text), Some("out of memory"));
+        assert!(matches!(
+            parse_stream_event(r#"{"error":{"message":"OUT OF MEMORY"}}"#),
+            Err(AppError::EngineOutOfMemory)
+        ));
+        assert!(matches!(
+            parse_stream_event(r#"{"error":{"message":"invalid request"}}"#),
+            Err(AppError::Engine(_))
+        ));
+    }
+
+    #[test]
+    fn only_recent_backend_diagnostics_signal_memory_exhaustion() {
+        let mut logs = vec![
+            "[stdout] out of memory".into(),
+            "[stderr] srv prompt: explain out of memory".into(),
+            "[stderr] llama_model_loader: loaded 4 GiB".into(),
+            "[stderr] user: std::bad_alloc".into(),
+        ];
+        assert!(!memory_failure_in_logs(&logs));
+        logs.push(
+            "[stderr] ggml_backend_cpu_buffer_type_alloc_buffer: failed to allocate buffer".into(),
+        );
+        logs.push("[stderr] main: exiting".into());
+        assert!(memory_failure_in_logs(&logs));
+        logs.extend(vec!["[stderr] unrelated".into(); 32]);
+        assert!(!memory_failure_in_logs(&logs));
     }
 
     #[test]

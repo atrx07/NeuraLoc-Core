@@ -10,7 +10,7 @@ use tokio::sync::{watch, Mutex};
 
 use crate::{
     engine_packages::{EnginePackageService, EnginePackageState, LLAMA_CPP_CPU_PACKAGE_ID},
-    errors::{AppError, AppResult},
+    errors::{AppError, AppResult, MEMORY_ERROR},
     models::{ModelService, VerificationState},
     processes::{EngineLifecycle, ProcessManager},
 };
@@ -231,6 +231,7 @@ impl EngineRuntimeService {
         {
             return Ok(None);
         }
+        let memory_failure = self.adapter.memory_failure(session_id).await;
         let (cancel, receiver) = watch::channel(false);
         {
             let mut recovery = self.recovery.lock().await;
@@ -242,8 +243,12 @@ impl EngineRuntimeService {
             {
                 return Ok(None);
             }
-            if !recovery.admit(Instant::now()) {
-                let reason = "Automatic reload paused after two attempts in ten minutes. Load the model manually.";
+            if memory_failure || !recovery.admit(Instant::now()) {
+                let reason = if memory_failure {
+                    MEMORY_ERROR
+                } else {
+                    "Automatic reload paused after two attempts in ten minutes. Load the model manually."
+                };
                 recovery.failure = Some((session_id.into(), reason));
                 crashed.detail = reason.into();
                 return Ok(Some(crashed));
@@ -269,12 +274,16 @@ impl EngineRuntimeService {
         match result {
             Ok(status) if status.lifecycle == EngineLifecycle::Ready => Ok(Some(status)),
             result => {
+                let memory_failure = matches!(result, Err(AppError::EngineOutOfMemory));
                 if let Err(error) = result {
                     tracing::warn!(%error, "automatic llama.cpp reload failed");
                 }
                 let mut status = self.raw_status().await?;
-                let reason =
-                    "Automatic reload failed. Check the runtime and model in Model Manager.";
+                let reason = if memory_failure {
+                    MEMORY_ERROR
+                } else {
+                    "Automatic reload failed. Check the runtime and model in Model Manager."
+                };
                 recovery.failure = status.session_id.clone().map(|id| (id, reason));
                 status.lifecycle = EngineLifecycle::Crashed;
                 status.detail = reason.into();
@@ -532,6 +541,26 @@ mod tests {
             threads: Some(4),
         };
         let engine = &state.engines;
+        // Simulate the diagnostic, not real system memory exhaustion.
+        let exhausted = engine.start(request.clone()).await.unwrap();
+        let process_id = exhausted.process_id.as_ref().unwrap();
+        state.processes.simulate_crash(process_id).await;
+        state
+            .processes
+            .inject_test_stderr(process_id, b"ggml: failed to allocate CPU buffer")
+            .await;
+        let blocked = engine
+            .recover(exhausted.session_id.as_ref().unwrap(), &request, |_| {
+                panic!("must not reload after OOM")
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(blocked.lifecycle, EngineLifecycle::Crashed);
+        assert_eq!(engine.status().await.unwrap().detail, MEMORY_ERROR);
+        assert!(engine.recovery.lock().await.attempts.is_empty());
+        assert_eq!(state.processes.active_count().await, 0);
+
         let first = engine.start(request.clone()).await.unwrap();
         let id = first.session_id.unwrap();
         let chat = ChatRequest {
