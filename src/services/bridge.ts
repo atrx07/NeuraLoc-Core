@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
+import llamaManifest from "../../src-tauri/manifests/llama-cpp-b9986-windows-x86_64-cpu.json";
+import imageManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json";
 import type {
   AppSettings,
   AppSnapshot,
@@ -172,10 +174,10 @@ export const bridge = {
     });
   },
 
-  async chooseEnginePackageArchive(): Promise<string | null> {
+  async chooseEnginePackageArchive(engineId: string): Promise<string | null> {
     if (!isTauri()) return null;
     return open({
-      title: "Import a verified llama.cpp package",
+      title: `Import a verified ${engineId} package`,
       multiple: false,
       filters: [{ name: "ZIP archive", extensions: ["zip"] }],
     });
@@ -191,7 +193,7 @@ export const bridge = {
   },
 
   async listEnginePackages(): Promise<EnginePackageStatus[]> {
-    if (!isTauri()) return [demoEnginePackageStatus()];
+    if (!isTauri()) return [llamaManifest, imageManifest].map((manifest) => ({ manifest, installation: null }));
     return invoke<EnginePackageStatus[]>("list_engine_packages");
   },
 
@@ -386,11 +388,11 @@ export const bridge = {
     });
   },
 
-  async confirmUninstallEnginePackage(version: string): Promise<boolean> {
-    const message = `Uninstall the llama.cpp ${version} runtime? Local GGUF model files will not be removed.`;
+  async confirmUninstallEnginePackage(engineId: string, version: string): Promise<boolean> {
+    const message = `Uninstall the ${engineId} ${version} runtime? Local model files will not be removed.`;
     if (!isTauri()) return window.confirm(message);
     return confirm(message, {
-      title: "Uninstall llama.cpp runtime",
+      title: `Uninstall ${engineId} runtime`,
       kind: "warning",
       okLabel: "Uninstall",
       cancelLabel: "Keep runtime",
@@ -596,26 +598,6 @@ export const bridge = {
     });
   },
 };
-
-function demoEnginePackageStatus(): EnginePackageStatus {
-  return {
-    manifest: {
-      manifestVersion: 1,
-      id: "llama.cpp-b9986-windows-x86_64-cpu",
-      engineId: "llama.cpp",
-      version: "b9986",
-      platform: "windows",
-      architecture: "x86_64",
-      route: "cpu",
-      sourceUrl: "https://github.com/ggml-org/llama.cpp/releases/download/b9986/llama-b9986-bin-win-cpu-x64.zip",
-      archiveFileName: "llama-b9986-bin-win-cpu-x64.zip",
-      archiveSizeBytes: 18_245_837,
-      archiveSha256: "df7b177d14697af9a1bd9a42e2d89455fc592e7206985ad1c672d19f3faa11d2",
-      expectedFiles: ["llama-server.exe"],
-    },
-    installation: null,
-  };
-}
 
 function demoModelRecord(): ModelRecord {
   return {

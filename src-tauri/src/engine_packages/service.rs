@@ -15,12 +15,13 @@ use uuid::Uuid;
 
 use crate::{
     errors::{AppError, AppResult},
+    processes::ProcessManager,
     storage::Database,
 };
 
 use super::{
     repository::EnginePackageRepository, EnginePackageManifest, EnginePackageRecord,
-    EnginePackageState, EnginePackageStatus, InstalledPackageFile,
+    EnginePackageState, EnginePackageStatus, InstalledPackageFile, SD_CPU_PACKAGE_ID,
 };
 
 const MAX_ARCHIVE_ENTRIES: usize = 512;
@@ -35,17 +36,38 @@ pub struct EnginePackageService {
     downloads_root: PathBuf,
     manifests: HashMap<String, EnginePackageManifest>,
     client: Client,
+    processes: Arc<ProcessManager>,
+    image_operation: tokio::sync::Mutex<()>,
 }
 
 impl EnginePackageService {
-    pub fn new(database: Arc<Database>, data_directory: &Path) -> AppResult<Self> {
-        let manifest: EnginePackageManifest = serde_json::from_str(include_str!(
-            "../../manifests/llama-cpp-b9986-windows-x86_64-cpu.json"
-        ))
-        .map_err(|error| {
-            AppError::EnginePackage(format!("the bundled package manifest is invalid: {error}"))
-        })?;
-        validate_manifest(&manifest)?;
+    pub fn new(
+        database: Arc<Database>,
+        data_directory: &Path,
+        processes: Arc<ProcessManager>,
+    ) -> AppResult<Self> {
+        let mut manifests = HashMap::new();
+        for (id, json) in [
+            (
+                super::LLAMA_CPP_CPU_PACKAGE_ID,
+                include_str!("../../manifests/llama-cpp-b9986-windows-x86_64-cpu.json"),
+            ),
+            (
+                SD_CPU_PACKAGE_ID,
+                include_str!("../../manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json"),
+            ),
+        ] {
+            let manifest: EnginePackageManifest = serde_json::from_str(json).map_err(|error| {
+                AppError::EnginePackage(format!("the bundled package manifest is invalid: {error}"))
+            })?;
+            validate_manifest(&manifest)?;
+            if manifest.id != id {
+                return Err(AppError::EnginePackage(format!(
+                    "unexpected package ID for {id}"
+                )));
+            }
+            manifests.insert(manifest.id.clone(), manifest);
+        }
         let packages_root = data_directory.join("engines");
         let downloads_root = data_directory.join("downloads").join("engines");
         std::fs::create_dir_all(&packages_root)?;
@@ -72,7 +94,9 @@ impl EnginePackageService {
             repository: EnginePackageRepository::new(database),
             packages_root,
             downloads_root,
-            manifests: HashMap::from([(manifest.id.clone(), manifest)]),
+            manifests,
+            processes,
+            image_operation: tokio::sync::Mutex::new(()),
             client,
         };
         service.reconcile_records()?;
@@ -99,6 +123,15 @@ impl EnginePackageService {
         Ok(statuses)
     }
 
+    fn lock_image(&self, id: &str) -> AppResult<Option<tokio::sync::MutexGuard<'_, ()>>> {
+        if id != SD_CPU_PACKAGE_ID {
+            return Ok(None);
+        }
+        self.image_operation.try_lock().map(Some).map_err(|_| {
+            AppError::EnginePackage("An image runtime operation is already in progress".into())
+        })
+    }
+
     pub async fn install_download(
         &self,
         package_id: &str,
@@ -110,6 +143,7 @@ impl EnginePackageService {
             ));
         }
         let manifest = self.manifest(package_id)?.clone();
+        let _guard = self.lock_image(package_id)?;
         let partial_path = self
             .downloads_root
             .join(format!("{}.partial", manifest.archive_file_name));
@@ -139,6 +173,7 @@ impl EnginePackageService {
 
         let _ = tokio::fs::remove_file(&partial_path).await;
         self.finish_install(&manifest, result, Some(manifest.source_url.clone()))
+            .await
     }
 
     pub async fn install_offline(
@@ -148,6 +183,7 @@ impl EnginePackageService {
     ) -> AppResult<EnginePackageRecord> {
         let manifest = self.manifest(package_id)?.clone();
         let archive_path = validate_offline_archive(archive_path)?;
+        let _guard = self.lock_image(package_id)?;
         self.repository
             .upsert(&self.pending_record(&manifest, None))?;
         let install_root = self.packages_root.clone();
@@ -160,10 +196,11 @@ impl EnginePackageService {
             AppError::EnginePackage(format!("the package install task stopped: {error}"))
         })?
         .map(|(install_path, files)| self.ready_record(&manifest, install_path, files, None));
-        self.finish_install(&manifest, result, None)
+        self.finish_install(&manifest, result, None).await
     }
 
     pub async fn verify(&self, package_id: &str) -> AppResult<EnginePackageRecord> {
+        let _guard = self.lock_image(package_id)?;
         let manifest = self.manifest(package_id)?.clone();
         let mut record = self.repository.get(package_id)?.ok_or_else(|| {
             AppError::EnginePackage(format!("engine package {package_id} is not installed"))
@@ -174,15 +211,7 @@ impl EnginePackageService {
                 "the stored package path does not match the bundled manifest".into(),
             ));
         }
-        let files = record.files.clone();
-        let verification_path = expected_path.clone();
-        let result =
-            tokio::task::spawn_blocking(move || verify_installed_files(&verification_path, &files))
-                .await
-                .map_err(|error| {
-                    AppError::EnginePackage(format!("the package verify task stopped: {error}"))
-                })?;
-        match result {
+        match self.check_files(&manifest, &record).await {
             Ok(()) => {
                 record.state = EnginePackageState::Ready;
                 record.error = None;
@@ -204,7 +233,32 @@ impl EnginePackageService {
         }
     }
 
+    async fn check_files(
+        &self,
+        manifest: &EnginePackageManifest,
+        record: &EnginePackageRecord,
+    ) -> AppResult<()> {
+        let root = self.install_path(manifest);
+        let files = record.files.clone();
+        tokio::task::spawn_blocking(move || verify_installed_files(&root, &files))
+            .await
+            .map_err(|error| {
+                AppError::EnginePackage(format!("the package verify task stopped: {error}"))
+            })??;
+        if manifest.id == SD_CPU_PACKAGE_ID {
+            super::image::probe(
+                &self.processes,
+                manifest,
+                &self.install_path(manifest),
+                &record.files,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn uninstall(&self, package_id: &str) -> AppResult<()> {
+        let _guard = self.lock_image(package_id)?;
         let manifest = self.manifest(package_id)?.clone();
         let record = self.repository.get(package_id)?.ok_or_else(|| {
             AppError::EnginePackage(format!("engine package {package_id} is not installed"))
@@ -314,12 +368,18 @@ impl EnginePackageService {
         }
     }
 
-    fn finish_install(
+    async fn finish_install(
         &self,
         manifest: &EnginePackageManifest,
         result: AppResult<EnginePackageRecord>,
         source_url: Option<String>,
     ) -> AppResult<EnginePackageRecord> {
+        let result = match result {
+            Ok(record) if manifest.id == SD_CPU_PACKAGE_ID => {
+                self.check_files(manifest, &record).await.map(|_| record)
+            }
+            other => other,
+        };
         match result {
             Ok(record) => {
                 self.repository.upsert(&record)?;
@@ -824,7 +884,7 @@ fn hash_file(path: &Path) -> AppResult<(u64, String)> {
     Ok((size, finalize_sha256(hasher)))
 }
 
-fn finalize_sha256(hasher: Sha256) -> String {
+pub(super) fn finalize_sha256(hasher: Sha256) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = hasher.finalize();
     let mut output = String::with_capacity(digest.len() * 2);
@@ -972,13 +1032,87 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bundled_manifest_is_valid() {
-        let manifest: EnginePackageManifest = serde_json::from_str(include_str!(
-            "../../manifests/llama-cpp-b9986-windows-x86_64-cpu.json"
-        ))
-        .unwrap();
-        validate_manifest(&manifest).unwrap();
+    #[tokio::test]
+    async fn bundled_packages_are_independent_and_reject_untrusted_images() {
+        let directory = TestDirectory::new();
+        let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
+        let service = EnginePackageService::new(database, &directory.0, Arc::default()).unwrap();
+        let id = SD_CPU_PACKAGE_ID;
+        let image = service.manifest(id).unwrap();
+        assert_eq!(image.engine_id, "stable-diffusion.cpp");
+        assert_eq!(image.route, "cpu");
+        assert!(image
+            .expected_files
+            .iter()
+            .any(|path| path == "stable-diffusion.cpp.txt"));
+        let lock = service.lock_image(id).unwrap();
+        assert!(service
+            .uninstall(id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("in progress"));
+        assert!(service
+            .lock_image(super::super::LLAMA_CPP_CPU_PACKAGE_ID)
+            .is_ok());
+        drop(lock);
+        assert!(service.install_download(id, false).await.is_err());
+        assert!(service.repository.get(id).unwrap().is_none());
+        let zip = directory.0.join("wrong.zip");
+        write_archive(&zip, "sd-cli.exe", b"unexpected");
+        assert!(service
+            .install_offline(id, zip.to_str().unwrap())
+            .await
+            .is_err());
+        assert_eq!(
+            service.repository.get(id).unwrap().unwrap().state,
+            EnginePackageState::Invalid
+        );
+        assert!(!service.install_path(image).exists());
+        assert!(service
+            .repository
+            .get(super::super::LLAMA_CPP_CPU_PACKAGE_ID)
+            .unwrap()
+            .is_none());
+        assert!(service.processes.summaries().await.is_empty());
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[tokio::test]
+    #[ignore = "requires the pinned Windows image runtime ZIP in NEURALOC_SD_CPU_ZIP"]
+    async fn verifies_official_image_runtime_without_a_model() {
+        let directory = TestDirectory::new();
+        let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
+        let service = EnginePackageService::new(database, &directory.0, Arc::default()).unwrap();
+        let id = SD_CPU_PACKAGE_ID;
+        let archive = std::env::var("NEURALOC_SD_CPU_ZIP").unwrap();
+        let installed = service.install_offline(id, &archive).await.unwrap();
+        assert_eq!(installed.state, EnginePackageState::Ready);
+        service.verify(id).await.unwrap();
+        assert_eq!(service.processes.active_count().await, 0);
+        let path = Path::new(&installed.install_path);
+        let exe = path.join("sd-cli.exe");
+        std::fs::write(&exe, b"changed").unwrap();
+        assert!(service.verify(id).await.is_err());
+        // An edited local inventory must not authorize a replacement executable.
+        let mut edited = installed.clone();
+        let file = edited
+            .files
+            .iter_mut()
+            .find(|file| file.path == "sd-cli.exe")
+            .unwrap();
+        (file.size_bytes, file.sha256) = hash_file(&exe).unwrap();
+        service.repository.upsert(&edited).unwrap();
+        assert!(service
+            .verify(id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("pinned inventory"));
+        service.uninstall(id).await.unwrap();
+        assert!(!path.exists());
+        assert!(service.repository.get(id).unwrap().is_none());
+        assert!(Path::new(&archive).exists());
     }
 
     #[test]
@@ -1041,7 +1175,7 @@ mod tests {
 
         let directory = TestDirectory::new();
         let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
-        let service = EnginePackageService::new(database, &directory.0).unwrap();
+        let service = EnginePackageService::new(database, &directory.0, Arc::default()).unwrap();
         let package_id = "llama.cpp-b9986-windows-x86_64-cpu";
 
         let installed = service.install_download(package_id, true).await.unwrap();

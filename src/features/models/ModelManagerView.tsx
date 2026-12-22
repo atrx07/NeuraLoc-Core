@@ -59,7 +59,10 @@ export function ModelManagerView() {
   const [loading, setLoading] = useState(true);
   const [operation, setOperation] = useState<"import" | "scan" | null>(null);
   const [workingModelId, setWorkingModelId] = useState<string | null>(null);
-  const [runtimeOperation, setRuntimeOperation] = useState<"download" | "import" | "verify" | "uninstall" | null>(null);
+  const [runtimeOperation, setRuntimeOperation] = useState<{
+    id: string;
+    action: "download" | "import" | "verify" | "uninstall";
+  } | null>(null);
   const [engineOperation, setEngineOperation] = useState<"start" | "stop" | "health" | null>(null);
   const [progress, setProgress] = useState<ModelScanProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -222,66 +225,41 @@ export function ModelManagerView() {
     }
   }
 
-  async function downloadRuntime(packageStatus: EnginePackageStatus) {
+  async function manageRuntime(
+    { manifest }: EnginePackageStatus,
+    action: NonNullable<typeof runtimeOperation>["action"],
+  ) {
+    const { id, engineId, version } = manifest;
+    const name = `${engineId} ${version}`;
     clearMessages();
-    setRuntimeOperation("download");
+    setRuntimeOperation({ id, action });
     try {
-      const installed = await bridge.installEnginePackage(packageStatus.manifest.id);
-      await loadEnginePackages();
-      await loadEngineStatus();
-      setNotice(`llama.cpp ${installed.version} CPU runtime installed and verified.`);
+      switch (action) {
+        case "import": {
+          const path = await bridge.chooseEnginePackageArchive(engineId);
+          if (!path) return;
+          await bridge.importEnginePackage(id, path);
+          break;
+        }
+        case "download":
+          await bridge.installEnginePackage(id);
+          break;
+        case "verify":
+          await bridge.verifyEnginePackage(id);
+          break;
+        case "uninstall":
+          if (!await bridge.confirmUninstallEnginePackage(engineId, version)) return;
+          await bridge.uninstallEnginePackage(id);
+          setNotice(`${name} runtime uninstalled. Model files were not changed.`);
+          return;
+      }
+      const result = action === "verify" ? "verified" : "installed and verified";
+      setNotice(`${name} CPU runtime ${result}.`);
     } catch (caught) {
-      setError(errorMessage(caught, "The llama.cpp runtime could not be installed."));
+      setError(errorMessage(caught, `The ${engineId} runtime operation failed.`));
     } finally {
-      setRuntimeOperation(null);
-    }
-  }
-
-  async function importRuntime(packageStatus: EnginePackageStatus) {
-    clearMessages();
-    try {
-      const path = await bridge.chooseEnginePackageArchive();
-      if (!path) return;
-      setRuntimeOperation("import");
-      const installed = await bridge.importEnginePackage(packageStatus.manifest.id, path);
       await loadEnginePackages();
-      await loadEngineStatus();
-      setNotice(`Offline llama.cpp ${installed.version} CPU runtime installed and verified.`);
-    } catch (caught) {
-      setError(errorMessage(caught, "The offline llama.cpp package could not be installed."));
-    } finally {
-      setRuntimeOperation(null);
-    }
-  }
-
-  async function verifyRuntime(packageStatus: EnginePackageStatus) {
-    clearMessages();
-    setRuntimeOperation("verify");
-    try {
-      const installed = await bridge.verifyEnginePackage(packageStatus.manifest.id);
-      await loadEnginePackages();
-      setNotice(`llama.cpp ${installed.version} runtime files passed verification.`);
-    } catch (caught) {
-      await loadEnginePackages();
-      setError(errorMessage(caught, "The llama.cpp runtime failed verification."));
-    } finally {
-      await loadEngineStatus();
-      setRuntimeOperation(null);
-    }
-  }
-
-  async function uninstallRuntime(packageStatus: EnginePackageStatus) {
-    clearMessages();
-    if (!await bridge.confirmUninstallEnginePackage(packageStatus.manifest.version)) return;
-    setRuntimeOperation("uninstall");
-    try {
-      await bridge.uninstallEnginePackage(packageStatus.manifest.id);
-      await loadEnginePackages();
-      await loadEngineStatus();
-      setNotice(`llama.cpp ${packageStatus.manifest.version} runtime uninstalled. Model files were not changed.`);
-    } catch (caught) {
-      setError(errorMessage(caught, "The llama.cpp runtime could not be uninstalled."));
-    } finally {
+      if (engineId === "llama.cpp") await loadEngineStatus();
       setRuntimeOperation(null);
     }
   }
@@ -396,12 +374,13 @@ export function ModelManagerView() {
       {enginePackages.map((packageStatus) => (
         <RuntimePackage
           key={packageStatus.manifest.id}
-          operation={runtimeOperation}
+          busy={!!runtimeOperation}
+          operation={runtimeOperation?.id === packageStatus.manifest.id ? runtimeOperation.action : null}
           packageStatus={packageStatus}
-          onDownload={() => void downloadRuntime(packageStatus)}
-          onImport={() => void importRuntime(packageStatus)}
-          onUninstall={() => void uninstallRuntime(packageStatus)}
-          onVerify={() => void verifyRuntime(packageStatus)}
+          onDownload={() => void manageRuntime(packageStatus, "download")}
+          onImport={() => void manageRuntime(packageStatus, "import")}
+          onUninstall={() => void manageRuntime(packageStatus, "uninstall")}
+          onVerify={() => void manageRuntime(packageStatus, "verify")}
         />
       ))}
 
@@ -470,6 +449,7 @@ export function ModelManagerView() {
 }
 
 function RuntimePackage({
+  busy,
   packageStatus,
   operation,
   onDownload,
@@ -477,6 +457,7 @@ function RuntimePackage({
   onVerify,
   onUninstall,
 }: {
+  busy: boolean;
   packageStatus: EnginePackageStatus;
   operation: "download" | "import" | "verify" | "uninstall" | null;
   onDownload: () => void;
@@ -487,7 +468,6 @@ function RuntimePackage({
   const { manifest, installation } = packageStatus;
   const state = installation?.state ?? "missing";
   const ready = state === "ready";
-  const busy = operation !== null;
   const stateLabel = installation ? {
     installing: "Installing",
     ready: "Verified",
@@ -497,8 +477,10 @@ function RuntimePackage({
   return <section className="runtime-package">
     <span className="runtime-icon"><Cpu size={19} /></span>
     <div className="runtime-copy">
-      <div><strong>llama.cpp CPU runtime</strong><span className={`model-state ${state}`}>{stateLabel}</span></div>
-      <p>{manifest.version} · Windows x64 · {formatBytes(manifest.archiveSizeBytes)}</p>
+      <div><strong>{manifest.engineId} CPU runtime</strong><span className={`model-state ${state}`}>{stateLabel}</span></div>
+      <p>{manifest.version} · Windows x64 · {formatBytes(manifest.archiveSizeBytes)}
+        {manifest.engineId === "stable-diffusion.cpp" && " · Images · MIT"}
+      </p>
       {installation?.error && <small title={installation.error}>{installation.error}</small>}
     </div>
     <div className="runtime-actions">

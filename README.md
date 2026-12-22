@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local chat and image checkpoint indexing. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local chat, image checkpoint indexing and CPU runtime verification. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -99,7 +99,13 @@ The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.c
 
 Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDXL base `.safetensors` file. The app indexes the original file in place. Search by name, family or path. Recheck after moving or replacing a file. Removing the library record leaves the original on disk.
 
-**Header checked** means the tensor layout and selected component markers passed inspection. It is not a checksum, engine compatibility result or generation test. The image runtime is not connected yet. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are outside this checkpoint.
+**Header checked** means the tensor layout and selected component markers passed inspection. It is not a checksum, engine compatibility result or generation test. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are outside this checkpoint.
+
+### Verify the image runtime (no model needed)
+
+In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Choose **Install** with internet access enabled, or use **Offline package** with the unchanged [official Windows x64 CPU ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-cpu-x64.zip). The app checks the pinned archive, installed files, CLI build, required options and CPU detection. **Verify** repeats the installed checks. Uninstalling this runtime leaves Chat and model files alone.
+
+**Verified** here means the runtime probes passed. It does not mean a checkpoint will fit in RAM or generate an image. Generation is not enabled yet.
 
 ## Browser UI Preview
 

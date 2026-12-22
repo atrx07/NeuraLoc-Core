@@ -370,6 +370,10 @@ Events use `{ eventVersion, sequence, emittedAt, payload }` envelopes. Model sca
 
 Streaming events include a job ID and monotonically increasing sequence. The UI ignores duplicate or stale sequences. High-frequency telemetry is throttled in Rust; tokens may be batched for renderer efficiency.
 
+## Image runtime verification
+
+The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. Required flags must be declarations and the device list must identify a CPU. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
+
 ## Image checkpoint indexing
 
 Image records share the models table with language models but have kind `image`, format `safetensors` and a tensor count in `compatibility_json`. The language-model repository scopes reads and writes to `llm`. Image inspections run one at a time on blocking workers and check path identity, size and modification time before and after reading. No tensor data is needed for header inspection. The Rust safetensors library validates ordered offsets and tensor sizes; selected UNet, VAE and text-encoder shapes identify SD 1.x or SDXL base candidates. This is not engine approval. An adapter must revalidate the file and check actual backend capabilities before loading it.

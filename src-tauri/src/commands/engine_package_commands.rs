@@ -7,7 +7,7 @@ use crate::{
     app_state::AppState,
     engine_packages::{
         EnginePackageIdRequest, EnginePackageRecord, EnginePackageStatus,
-        ImportEnginePackageRequest,
+        ImportEnginePackageRequest, LLAMA_CPP_CPU_PACKAGE_ID,
     },
     errors::{AppError, IpcError},
 };
@@ -66,7 +66,7 @@ pub async fn uninstall_engine_package(
     state: State<'_, AppState>,
     request: EnginePackageIdRequest,
 ) -> Result<(), IpcError> {
-    if state.engines.is_active().await {
+    if request.package_id == LLAMA_CPP_CPU_PACKAGE_ID && state.engines.is_active().await {
         return Err(crate::errors::AppError::EnginePackage(
             "stop the active llama.cpp session before uninstalling its runtime".into(),
         )

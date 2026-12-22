@@ -1,8 +1,10 @@
+mod image;
 mod repository;
 mod service;
 mod types;
 
 pub const LLAMA_CPP_CPU_PACKAGE_ID: &str = "llama.cpp-b9986-windows-x86_64-cpu";
+pub const SD_CPU_PACKAGE_ID: &str = "stable-diffusion.cpp-9c4cbc6-windows-x86_64-cpu";
 
 pub use service::EnginePackageService;
 pub use types::{

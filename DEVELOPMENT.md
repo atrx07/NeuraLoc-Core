@@ -64,6 +64,8 @@ The browser Vite build uses a typed demo bridge when Tauri IPC is unavailable. T
 - Long operations accept cancellation and emit progress events.
 - Tests use small fixtures and injected hardware probes; normal CI never downloads models or engine packages. The ignored package test validates the official runtime build separately, and the ignored real-model test runs only when explicit local paths are supplied.
 
+To exercise the image package service on Windows x64, set `NEURALOC_SD_CPU_ZIP` to the absolute path of the unchanged ZIP linked in the README and run `cargo test --manifest-path src-tauri/Cargo.toml verifies_official_image_runtime_without_a_model -- --ignored`. It uses a temporary database and installation, runs the owned probes, checks tamper detection and uninstalls. No model is needed.
+
 ## Packaging
 
 Production packaging uses `npm.cmd run tauri build`. Native engine packages and the catalog are versioned separately and verified during installation. Portable mode is a data-location option, not an unsigned repack of the application.

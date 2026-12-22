@@ -41,13 +41,14 @@ impl AppState {
         }
         let database = Arc::new(Database::open(&data_directory.join("neuraloc-core.db"))?);
         let events = Arc::new(EventEmitter::default());
+        let processes = Arc::new(ProcessManager::default());
         let engine_packages = Arc::new(EnginePackageService::new(
             Arc::clone(&database),
             data_directory,
+            Arc::clone(&processes),
         )?);
         let models = Arc::new(ModelService::new(Arc::clone(&database)));
         let conversations = Arc::new(ConversationService::new(Arc::clone(&database))?);
-        let processes = Arc::new(ProcessManager::default());
         let prompts = Arc::new(PromptService::new(Arc::clone(&database)));
         let engines = Arc::new(EngineRuntimeService::new(
             Arc::clone(&engine_packages),

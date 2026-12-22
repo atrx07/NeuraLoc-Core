@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "stable-diffusion.cpp-9c4cbc6-windows-x86_64-cpu",
+  "engineId": "stable-diffusion.cpp",
+  "version": "9c4cbc6",
+  "platform": "windows",
+  "architecture": "x86_64",
+  "route": "cpu",
+  "sourceUrl": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-cpu-x64.zip",
+  "archiveFileName": "sd-master-9c4cbc6-bin-win-cpu-x64.zip",
+  "archiveSizeBytes": 20730997,
+  "archiveSha256": "4894f9cc8fc9fe3a089bf99906a836ffb98a44f34b1d709e0f42d04f59c57b9a",
+  "expectedFiles": [
+    "sd-cli.exe",
+    "stable-diffusion.dll",
+    "ggml.dll",
+    "ggml-base.dll",
+    "ggml-cpu-x64.dll",
+    "stable-diffusion.cpp.txt",
+    "ggml.txt",
+    "boringssl.txt",
+    "libwebp.txt",
+    "libwebm.txt"
+  ]
+}

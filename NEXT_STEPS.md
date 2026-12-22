@@ -1,6 +1,6 @@
 # NeuraLoc-Core Next Steps
 
-Steps 1-8 cover the local GGUF chat path, prompts, persistence and verified downloads. Desktop acceptance is deferred while development proceeds with the first image checkpoint in step 9. Speech, TTS, OpenVINO and broad API work remain later phases.
+Steps 1-8 cover the local GGUF chat path, prompts, persistence and verified downloads. Desktop acceptance is deferred while development proceeds with step 9 image runtime work. Speech, TTS, OpenVINO and broad API work remain later phases.
 
 ## Checkpoint Progress
 
@@ -209,7 +209,9 @@ Dependencies: step 1 import pipeline, step 3 metadata validation, the verified d
 
 Implemented: a separate Images library for local SD 1.x and SDXL base safetensors candidates, bounded header inspection, persistent records, search, recheck and metadata-only removal. Fixture tests do not require inference or a GPU.
 
-Next: review and pin a Windows x64 stable-diffusion.cpp package and its license, verify it through the package service and probe the owned executable for version and supported options. Keep routing unavailable until the package and backend are proven. Then add bounded text-to-image requests, memory admission, cancellation, progress, managed outputs and gallery indexing.
+Windows CPU runtime milestone: stable-diffusion.cpp `9c4cbc6` install, import, verification, capability probes and uninstall are implemented. The opt-in real ZIP test passed without model weights.
+
+Next: validate bounded text-to-image requests, recheck checkpoint identity and estimate live CPU memory with a reserve before launch. Keep generation unavailable until admission, explicit backend selection, cancellation, progress and managed output validation are in place. Then index gallery outputs.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 
