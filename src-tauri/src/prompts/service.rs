@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
+    context::MAX_MESSAGE_BYTES,
     errors::{AppError, AppResult},
     storage::Database,
 };
@@ -18,9 +19,10 @@ use super::{
     path_grants::prompt_file,
     repository::{CreateProfileInput, PromptRepository},
     types::{
-        CompiledPrompt, CreatePromptRequest, DuplicatePromptRequest, ExportPromptRequest,
-        ImportPromptRequest, PromptExport, PromptExportMode, PromptMetadata, PromptMutationOutcome,
-        PromptSummary, PromptVersionRecord, SavePromptVersionRequest,
+        CompilePromptRequest, CompiledLayer, CompiledPrompt, CreatePromptRequest,
+        DuplicatePromptRequest, ExportPromptRequest, ImportPromptRequest, PromptExport,
+        PromptExportMode, PromptMetadata, PromptMutationOutcome, PromptSummary,
+        PromptVersionRecord, SavePromptVersionRequest,
     },
 };
 
@@ -148,18 +150,43 @@ impl PromptService {
         })
     }
 
-    pub fn compile(&self, version_id: &str) -> AppResult<CompiledPrompt> {
-        let version = self.get_version(version_id)?;
-        let estimated_tokens = version
-            .content
-            .chars()
-            .count()
-            .div_ceil(4)
-            .min(u32::MAX as usize) as u32;
+    pub fn compile(&self, request: &CompilePromptRequest) -> AppResult<CompiledPrompt> {
+        let mut content = String::new();
+        let mut layers = Vec::new();
+        // No tool policy is active. Callers cannot supply policy text or reorder layers.
+        for (kind, id) in [
+            ("user", &request.version_id),
+            ("project", &request.project_version_id),
+            ("memory", &request.memory_version_id),
+        ] {
+            let Some(id) = id else { continue };
+            if id.trim().is_empty() || id.len() > 128 || id.contains(['\n', '\r', '\0']) {
+                return Err(AppError::InvalidPrompt("invalid prompt version ID".into()));
+            }
+            let (name, version, body) = self.repository.layer_source(id)?;
+            if !layers.is_empty() {
+                content.push_str("\n\n");
+            }
+            if content.len() + body.len() > MAX_MESSAGE_BYTES {
+                return Err(AppError::InvalidPrompt(
+                    "The combined system prompt exceeds 256 KiB.".into(),
+                ));
+            }
+            content.push_str(&body);
+            layers.push(CompiledLayer {
+                kind,
+                name,
+                version,
+                version_id: id.clone(),
+                estimated_tokens: body.chars().count().div_ceil(4) as u32,
+                content: body,
+            });
+        }
         Ok(CompiledPrompt {
-            version_id: version.id,
-            content: version.content,
-            estimated_tokens,
+            version_id: request.version_id.clone(),
+            layers,
+            estimated_tokens: content.chars().count().div_ceil(4) as u32,
+            content,
             approximate: true,
         })
     }
@@ -449,6 +476,73 @@ mod tests {
     }
 
     #[test]
+    fn composes_immutable_layers_in_order_without_inventing_content() {
+        let (service, directory) = service();
+        let create = |text: &str| {
+            service
+                .create(CreatePromptRequest {
+                    name: "Layer".into(),
+                    content: text.into(),
+                })
+                .unwrap()
+        };
+        let user = create("  Review\r\n");
+        let project = create("Project");
+        let memory = create("Memo");
+        service.soft_delete(&project.prompt.profile_id).unwrap();
+        let mut request = CompilePromptRequest {
+            version_id: Some(user.version.id),
+            project_version_id: Some(project.version.id.clone()),
+            memory_version_id: Some(memory.version.id),
+        };
+        let result = service.compile(&request).unwrap();
+        assert_eq!(result.content, "  Review\r\n\n\nProject\n\nMemo");
+        assert_eq!(
+            result.layers.iter().map(|l| l.kind).collect::<Vec<_>>(),
+            ["user", "project", "memory"]
+        );
+        assert_eq!(result.layers[1].version_id, project.version.id);
+        assert_eq!(result.layers[1].estimated_tokens, 2);
+        request.project_version_id = None;
+        assert_eq!(
+            service.compile(&request).unwrap().content,
+            "  Review\r\n\n\nMemo"
+        );
+        request.version_id = None;
+        assert_eq!(service.compile(&request).unwrap().content, "Memo");
+        request.memory_version_id = None;
+        assert!(service.compile(&request).unwrap().content.is_empty());
+        request.project_version_id = Some("unknown".into());
+        assert!(service.compile(&request).is_err());
+        drop(service);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn limits_composed_utf8_bytes_including_separators() {
+        let (service, directory) = service();
+        let id = service
+            .create(CreatePromptRequest {
+                name: "Large".into(),
+                content: "\u{00e9}".repeat(MAX_MESSAGE_BYTES / 4),
+            })
+            .unwrap()
+            .version
+            .id;
+        let request = CompilePromptRequest {
+            version_id: Some(id.clone()),
+            project_version_id: Some(id),
+            ..Default::default()
+        };
+        assert!(matches!(
+            service.compile(&request),
+            Err(AppError::InvalidPrompt(_))
+        ));
+        drop(service);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn exports_original_and_normalized_documents_and_compiles_exact_content() {
         let (service, directory) = service();
         let created = service
@@ -474,7 +568,12 @@ mod tests {
         let reparsed = parse_prompt_document(&normalized.content, "fallback").unwrap();
         assert_eq!(reparsed.metadata, created.version.metadata);
         assert_eq!(reparsed.content, created.version.content);
-        let compiled = service.compile(&created.version.id).unwrap();
+        let compiled = service
+            .compile(&CompilePromptRequest {
+                version_id: Some(created.version.id),
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(compiled.content, created.version.content);
         assert!(compiled.approximate);
         drop(service);

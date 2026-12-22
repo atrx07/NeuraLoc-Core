@@ -103,10 +103,7 @@ pub fn compile_prompt(
     state: State<'_, AppState>,
     request: CompilePromptRequest,
 ) -> Result<CompiledPrompt, IpcError> {
-    state
-        .prompts
-        .compile(&request.version_id)
-        .map_err(Into::into)
+    state.prompts.compile(&request).map_err(Into::into)
 }
 
 fn ensure_dialog_grant(app: &AppHandle, path: &str) -> Result<(), IpcError> {

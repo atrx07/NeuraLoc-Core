@@ -100,6 +100,21 @@ impl PromptRepository {
         stored.map(TryInto::try_into).transpose()
     }
 
+    // Historical bindings must stay readable even after soft deletion.
+    pub fn layer_source(&self, version_id: &str) -> AppResult<(String, u32, String)> {
+        self.database
+            .connection()
+            .query_row(
+                "SELECT p.stable_name, v.version, v.content
+             FROM prompt_versions v JOIN prompt_profiles p ON p.id = v.profile_id
+             WHERE v.id = ?1",
+                [version_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::PromptNotFound(version_id.into()))
+    }
+
     pub fn get_version(&self, version_id: &str) -> AppResult<Option<PromptVersionRecord>> {
         let connection = self.database.connection();
         let stored = connection

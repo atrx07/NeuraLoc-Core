@@ -8,7 +8,7 @@ use crate::{
     app_state::AppState,
     context::{
         ChatMessage, ChatRole, ContextWindowReport, RollingContextWindow, CONTEXT_SAFETY_TOKENS,
-        ROLLING_WINDOW_STRATEGY,
+        MAX_MESSAGE_BYTES, ROLLING_WINDOW_STRATEGY,
     },
     conversations::{
         BeginTurnInput, ConversationMessageState, ConversationService, MAX_ASSISTANT_BYTES,
@@ -17,10 +17,10 @@ use crate::{
     errors::{AppError, AppResult, IpcError},
     events::EventEmitter,
     processes::EngineLifecycle,
+    prompts::CompilePromptRequest,
 };
 
 const MAX_MESSAGES: usize = 128;
-const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_MESSAGE_BYTES: usize = 768 * 1024;
 const TOKEN_BATCH_INTERVAL: Duration = Duration::from_millis(16);
 const TOKEN_BATCH_BYTES: usize = 256;
@@ -112,6 +112,11 @@ pub async fn start_chat_generation(
     request: StartChatGenerationRequest,
 ) -> Result<ChatGenerationResult, IpcError> {
     validate_request(&request)?;
+    let compiled = state.prompts.compile(&CompilePromptRequest {
+        version_id: request.prompt_version_id.clone(),
+        ..Default::default()
+    })?;
+    check_system_content(&request.messages, &compiled.content)?;
     let runtime = state.engines.status().await?;
     if runtime.lifecycle != EngineLifecycle::Ready
         || runtime.session_id.as_deref() != Some(&request.session_id)
@@ -533,6 +538,20 @@ fn clear_event_streams(events: &EventEmitter, job_id: &str) {
     }
 }
 
+fn check_system_content(messages: &[ChatMessage], expected: &str) -> AppResult<()> {
+    let submitted = messages
+        .first()
+        .filter(|m| m.role == ChatRole::System)
+        .map(|m| m.content.as_str())
+        .unwrap_or_default();
+    if submitted != expected {
+        return Err(AppError::Conflict(
+            "The system message does not match its prompt versions.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_request(request: &StartChatGenerationRequest) -> AppResult<()> {
     validate_id(&request.job_id, "chat job")?;
     validate_id(&request.conversation_id, "conversation")?;
@@ -602,6 +621,23 @@ mod tests {
             }],
             max_output_tokens: 512,
         }
+    }
+
+    #[test]
+    fn system_role_must_match_the_compiled_versions_exactly() {
+        let mut messages = valid_request().messages;
+        assert!(check_system_content(&messages, "").is_ok());
+        assert!(check_system_content(&messages, "bound").is_err());
+        messages.insert(
+            0,
+            ChatMessage {
+                role: ChatRole::System,
+                content: "bound\r\n".into(),
+            },
+        );
+        assert!(check_system_content(&messages, "").is_err());
+        assert!(check_system_content(&messages, "bound\n").is_err());
+        assert!(check_system_content(&messages, "bound\r\n").is_ok());
     }
 
     #[test]

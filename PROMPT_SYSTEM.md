@@ -62,6 +62,8 @@ The Compiled Prompt panel shows layer boundaries, exact resulting content, token
 
 No hidden personality text is injected.
 
+The Rust compiler accepts optional `versionId`, `projectVersionId` and `memoryVersionId` fields. It resolves immutable versions even after profile soft deletion, skips absent layers and inserts exactly two LF characters between enabled bodies. The total UTF-8 limit including separators is 256 KiB. A request with no layers has no system message. Rust checks submitted system text against the compiled versions before counting tokens.
+
 ## Selection and conversation binding
 
 The Chat toolbar always shows adjacent model and system-prompt selectors. A conversation stores both `prompt_profile_id` indirectly through `prompt_version_id` and the exact immutable version ID.

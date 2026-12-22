@@ -133,16 +133,30 @@ pub struct PromptExport {
     pub content: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompilePromptRequest {
+    pub version_id: Option<String>,
+    pub project_version_id: Option<String>,
+    pub memory_version_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledLayer {
+    pub kind: &'static str,
     pub version_id: String,
+    pub name: String,
+    pub version: u32,
+    pub content: String,
+    pub estimated_tokens: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompiledPrompt {
-    pub version_id: String,
+    pub version_id: Option<String>,
+    pub layers: Vec<CompiledLayer>,
     pub content: String,
     pub estimated_tokens: u32,
     pub approximate: bool,

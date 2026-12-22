@@ -4,6 +4,7 @@ use crate::errors::{AppError, AppResult};
 
 pub const ROLLING_WINDOW_STRATEGY: &str = "rolling_window";
 pub const CONTEXT_SAFETY_TOKENS: u32 = 32;
+pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
