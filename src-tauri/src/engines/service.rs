@@ -547,7 +547,10 @@ mod tests {
         state.processes.simulate_crash(process_id).await;
         state
             .processes
-            .inject_test_stderr(process_id, b"ggml: failed to allocate CPU buffer")
+            .inject_test_stderr(
+                process_id,
+                b"0.02.002.065 E ggml: failed to allocate CPU buffer",
+            )
             .await;
         let blocked = engine
             .recover(exhausted.session_id.as_ref().unwrap(), &request, |_| {

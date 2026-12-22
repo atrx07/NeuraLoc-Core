@@ -820,13 +820,35 @@ fn memory_diagnostic(detail: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+fn diagnostic_body(line: &str) -> &str {
+    // b9986 prefixes server diagnostics with elapsed time and a severity letter.
+    let Some((stamp, rest)) = line.split_once(' ') else {
+        return line;
+    };
+    let mut parts = stamp.split('.');
+    let valid = [None, Some(2), Some(3), Some(3)].into_iter().all(|width| {
+        parts.next().is_some_and(|part| {
+            !part.is_empty()
+                && width.is_none_or(|n| part.len() == n)
+                && part.bytes().all(|b| b.is_ascii_digit())
+        })
+    });
+    if valid && parts.next().is_none() {
+        if let Some(("E" | "W" | "F", body)) = rest.trim_start().split_once(' ') {
+            return body.trim_start();
+        }
+    }
+    line
+}
+
 fn memory_failure_in_logs(lines: &[String]) -> bool {
     // Inspect recent backend diagnostics only, never generated text or request payloads.
     lines.iter().rev().take(32).any(|line| {
         let Some(detail) = line.strip_prefix("[stderr] ") else {
             return false;
         };
-        let lower = detail.trim_start().to_ascii_lowercase();
+        let detail = diagnostic_body(detail.trim_start());
+        let lower = detail.to_ascii_lowercase();
         let diagnostic = [
             "ggml",
             "llama",
@@ -1248,6 +1270,23 @@ mod tests {
             parse_stream_event(r#"{"error":{"message":"invalid request"}}"#),
             Err(AppError::Engine(_))
         ));
+    }
+
+    #[test]
+    fn recognizes_timestamped_llama_diagnostics_without_matching_info_or_prompt_text() {
+        let detected = |line: &str| memory_failure_in_logs(&[format!("[stderr] {line}")]);
+        assert!(detected(
+            "0.02.002.065 E ggml: failed to allocate CPU buffer"
+        ));
+        assert!(detected(
+            "12.59.123.000 W  srv    load_model: out of memory"
+        ));
+        assert!(!detected(
+            "0.02.002.065 I llama_model_loader: name = Out of memory"
+        ));
+        assert!(!detected("0.02.002.065 E srv prompt: out of memory"));
+        assert!(!detected("0.02.002.065 E user: out of memory"));
+        assert!(!detected("0.02.bad.065 E ggml: out of memory"));
     }
 
     #[test]
