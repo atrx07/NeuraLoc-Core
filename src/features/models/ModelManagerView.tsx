@@ -30,6 +30,7 @@ import type {
 } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { MemoryRetryButton } from "./MemoryRetryButton";
+import { ModelCatalog } from "./ModelCatalog";
 import { modelAdvisory, modelBlock, modelMetadataLabels, runtimeBlock } from "./model-format";
 
 const stateLabels: Record<ModelVerificationState, string> = {
@@ -40,6 +41,7 @@ const stateLabels: Record<ModelVerificationState, string> = {
 };
 
 export function ModelManagerView() {
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [enginePackages, setEnginePackages] = useState<EnginePackageStatus[]>([]);
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
@@ -356,7 +358,8 @@ export function ModelManagerView() {
   return (
     <div className="library-workspace model-library">
       <div className="section-toolbar">
-        <div><h2>Local model library</h2><p>GGUF files are indexed in place and inspected before any engine can load them.</p></div>
+        <div><h2>{catalogOpen ? "Model catalog" : "Local model library"}</h2>
+          <p>{catalogOpen ? "Bundled GGUF models for llama.cpp / Windows CPU" : "GGUF files are indexed in place and inspected before any engine can load them."}</p></div>
         <div className="toolbar-actions">
           <button className="secondary-button" disabled={operation !== null} onClick={() => void scanFolder()} type="button">
             <FolderSearch size={16} /> Scan folder
@@ -368,9 +371,9 @@ export function ModelManagerView() {
       </div>
 
       <div className="tab-row">
-        <button className="active" type="button">Installed</button>
-        <button disabled title="The verified catalog arrives in a later checkpoint" type="button">Catalog</button>
-        <button disabled title="Downloads arrive with the verified catalog" type="button">Downloads</button>
+        <button className={!catalogOpen ? "active" : ""} type="button" aria-pressed={!catalogOpen} onClick={() => setCatalogOpen(false)}>Installed</button>
+        <button className={catalogOpen ? "active" : ""} type="button" aria-pressed={catalogOpen} onClick={() => setCatalogOpen(true)}>Catalog</button>
+        <button disabled title="Model downloads are not available yet" type="button">Downloads</button>
       </div>
 
       {error && <div className="error-banner"><AlertTriangle size={17} /><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError(null)} type="button"><X size={15} /></button></div>}
@@ -378,6 +381,7 @@ export function ModelManagerView() {
 
       {progress && <ScanProgress progress={progress} onCancel={() => void cancelScan()} />}
 
+      {catalogOpen ? <ModelCatalog models={models} /> : <>
       {enginePackages.map((packageStatus) => (
         <RuntimePackage
           key={packageStatus.manifest.id}
@@ -449,6 +453,7 @@ export function ModelManagerView() {
       ) : (
         <div className="empty-state"><span><Search size={27} /></span><h2>No matching models</h2><p>Try a different name, family, quantization, or path.</p><button className="secondary-button" onClick={() => setQuery("")} type="button"><X size={16} /> Clear search</button></div>
       )}
+      </>}
     </div>
   );
 }

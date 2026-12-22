@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local-chat checkpoint in progress. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Multi-backend fit recommendations and the download catalog remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local-chat checkpoint in progress. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog. Multi-backend recommendations and in-app model downloads remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -54,10 +54,10 @@ Tauri starts Vite on `http://localhost:1420` and opens the native NeuraLoc-Core 
 
 ## First Local Model Test
 
-The current prototype runs GGUF models locally through the verified llama.cpp CPU runtime. The model catalog and Downloads workflow are not enabled yet, so the first model file must be obtained separately as a `.gguf` file and imported into the local library. The llama.cpp runtime package can be installed or imported from Model Manager.
+The current prototype runs GGUF models locally through the verified llama.cpp CPU runtime. The Catalog tab is read-only. Obtain a `.gguf` file separately and import it into the local library. The llama.cpp runtime package can be installed or imported from Model Manager.
 
 1. Start the desktop app with `npm.cmd run tauri -- dev`.
-2. Open `Model Manager` from the left navigation.
+2. Open `Model Manager` from the left navigation. Optional: select `Catalog` to compare model sizes, quantizations, licenses and CPU RAM estimates offline. Expand a row to inspect the pinned URL, expected SHA-256 and context budget. `Unverified match` means a local filename and size match but no full checksum is recorded. Return to `Installed` for runtime controls.
 3. In the runtime section, install or import the pinned `llama.cpp CPU runtime`, then click `Verify` until it reports `Ready`. Online installation requires Internet access to be enabled in Settings; offline package import is supported when you already have the approved archive.
 4. Click `Import GGUF` and choose a model file, or use `Scan folder` for a directory containing GGUF files.
 5. Wait for the model row to show `Ready`. If the model is listed as missing or invalid, use `Verify` after confirming that the file still exists and is a regular `.gguf` file.

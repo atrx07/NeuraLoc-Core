@@ -35,6 +35,8 @@ Status: in progress. Secure Markdown/text import, immutable versions, search, pi
 
 ## Phase 4: Model Catalog and Downloads
 
+Status: in progress. The signed offline development catalog is browsable in Model Manager with CPU RAM estimates. The verified transfer, installation and remote refresh workflows are pending.
+
 - Signed catalog, hardware fit scoring, install-from-chat flow.
 - Resumable verified downloads with pause, retry, and cleanup.
 - Local import validation and recommendation explanations.

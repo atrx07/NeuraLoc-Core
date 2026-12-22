@@ -138,6 +138,38 @@ export interface ModelFitEstimate {
   reason: string;
 }
 
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  family: string;
+  task: string;
+  format: string;
+  quantization: string;
+  parameterCount: number;
+  contextLength: number;
+  sizeBytes: number;
+  sha256: string;
+  license: string;
+  tags: string[];
+  fileName: string;
+  url: string;
+  projectorRequired: boolean;
+  packageId: string;
+  kvBytesPerToken: number;
+}
+
+export interface CatalogSnapshot {
+  catalog: {
+    schemaVersion: number;
+    catalogVersion: number;
+    createdAt: string;
+    keyId: string;
+    entries: CatalogEntry[];
+  };
+  estimates: ModelFitEstimate[];
+  demo?: boolean;
+}
+
 export interface ImportModelOutcome {
   model: ModelRecord;
   alreadyIndexed: boolean;

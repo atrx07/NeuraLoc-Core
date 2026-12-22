@@ -4,6 +4,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   AppSnapshot,
+  CatalogSnapshot,
   ChatContextEvent,
   ChatGenerationResult,
   ChatStateEvent,
@@ -364,6 +365,13 @@ export const bridge = {
       okLabel: "Uninstall",
       cancelLabel: "Keep runtime",
     });
+  },
+
+  async getModelCatalog(): Promise<CatalogSnapshot> {
+    if (isTauri()) return invoke<CatalogSnapshot>("get_model_catalog");
+    if (!import.meta.env.DEV) throw new Error("Catalog verification requires the desktop app.");
+    const { default: catalog } = await import("../../catalog/models.json");
+    return { catalog, estimates: [], demo: true };
   },
 
   async listModels(): Promise<ModelRecord[]> {
