@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronDown, LoaderCircle, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
@@ -6,10 +6,11 @@ import { DownloadRow } from "./DownloadRow";
 import type { CatalogSnapshot, ModelRecord } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { fitLabel, modelFitTitle } from "../chat/model-selection";
-import { catalogMatch, filterCatalog } from "./catalog";
+import { catalogMatch, filterCatalog, installedCatalogModel } from "./catalog";
 
-export function ModelCatalog({ models, downloadsOnly, browse }: {
-  models: ModelRecord[]; downloadsOnly: boolean; browse: () => void;
+export function ModelCatalog({ models, downloadsOnly, browse, installedAction }: {
+  models: ModelRecord[]; downloadsOnly?: boolean; browse?: () => void;
+  installedAction?: (model: ModelRecord) => ReactNode;
 }) {
   const downloads = useAppStore((state) => state.downloads);
   const downloadError = useAppStore((state) => state.downloadError);
@@ -82,6 +83,7 @@ export function ModelCatalog({ models, downloadsOnly, browse }: {
           const match = catalogMatch(entry, models);
           const open = expanded === entry.id;
           const job = downloads.find((item) => item.catalogId === entry.id);
+          const installed = installedAction && match === "Installed" && installedCatalogModel(entry, models);
           return <div key={entry.id}>
             <button className="catalog-row" type="button" aria-expanded={open} aria-controls={entry.id}
               onClick={() => setExpanded(open ? null : entry.id)}>
@@ -97,6 +99,10 @@ export function ModelCatalog({ models, downloadsOnly, browse }: {
               <span>{entry.license}</span>
               <ChevronDown size={16} />
             </button>
+            {!snapshot.demo && (open || (job && job.state !== "completed")) &&
+              <DownloadRow entry={entry} job={job} online={online} installed={match === "Installed"}>
+                {installed && installedAction?.(installed)}
+              </DownloadRow>}
             <dl className="catalog-detail" id={entry.id} hidden={!open}>
               <dt>Asset</dt><dd>{entry.fileName} ({entry.sizeBytes.toLocaleString()} bytes)</dd>
               <dt>Source</dt><dd>{entry.url}</dd>
@@ -105,8 +111,6 @@ export function ModelCatalog({ models, downloadsOnly, browse }: {
               <dt>Model context</dt><dd>{entry.contextLength.toLocaleString()} tokens</dd>
               {fit && <><dt>CPU estimate</dt><dd>{modelFitTitle(fit)}</dd></>}
             </dl>
-            {!snapshot.demo && (open || (job && job.state !== "completed")) &&
-              <DownloadRow entry={entry} job={job} online={online} installed={match === "Installed"} />}
           </div>;
         })}
       </div>}

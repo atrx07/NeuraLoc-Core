@@ -23,14 +23,16 @@ export function filterCatalog(entries: CatalogEntry[], query: string, quantizati
   });
 }
 
-export function catalogMatch(entry: CatalogEntry, models: Pick<ModelRecord, "path" | "verificationState" | "sha256" | "sizeBytes">[]) {
-  let possible = false;
-  for (const model of models) {
-    if (model.verificationState !== "ready" || entry.sizeBytes !== model.sizeBytes) continue;
-    if (model.sha256?.toLowerCase() === entry.sha256) return "Installed";
-    if (!model.sha256 && model.path.split(/[\\/]/).pop()?.toLowerCase() === entry.fileName.toLowerCase()) {
-      possible = true;
-    }
-  }
+type CatalogCandidate = Pick<ModelRecord, "path" | "verificationState" | "sha256" | "sizeBytes">;
+
+export function installedCatalogModel<T extends CatalogCandidate>(entry: CatalogEntry, models: T[]) {
+  return models.find((model) => model.verificationState === "ready" && entry.sizeBytes === model.sizeBytes
+    && model.sha256?.toLowerCase() === entry.sha256);
+}
+
+export function catalogMatch(entry: CatalogEntry, models: CatalogCandidate[]) {
+  if (installedCatalogModel(entry, models)) return "Installed";
+  const possible = models.some((model) => model.verificationState === "ready" && entry.sizeBytes === model.sizeBytes
+    && !model.sha256 && model.path.split(/[\\/]/).pop()?.toLowerCase() === entry.fileName.toLowerCase());
   return possible ? "Unverified match" : null;
 }

@@ -10,7 +10,7 @@ Schema 1 accepts only the reviewed Qwen3 text models, exact filenames at immutab
 
 ### Native model transfers
 
-The native commands accept a catalog ID, never a renderer URL or path. Each start rechecks the signed entry and Internet access. Disabling access requests a pause. Only one transfer runs at a time; startup marks interrupted work paused and never reconnects automatically. Expand a Catalog entry to start a transfer. The Downloads view shares progress and pause/resume, retry and confirmed restart actions with Catalog. A completed transfer refreshes the library and Chat model options without selecting a different model.
+The native commands accept a catalog ID, never a renderer URL or path. Each start rechecks the signed entry and Internet access. Disabling access requests a pause. Only one transfer runs at a time; startup marks interrupted work paused and never reconnects automatically. Expand a Catalog entry to start a transfer. The Downloads view shares progress and pause/resume, retry and confirmed restart actions with Catalog. A completed transfer refreshes the library and Chat model options without selecting a different model. Chat embeds the same catalog in a modal. Use in Chat resolves the exact Ready library record by size and SHA-256 before routing its ID through the usual runtime, memory and conversation-switch checks. A filename match alone never enables this action.
 
 Rust follows at most four redirects over HTTPS to huggingface.co, us.aws.cdn.hf.co or cas-bridge.xethub.hf.co. Each hop pins public IPv4 answers with proxies disabled. Signed redirect URLs are not persisted or returned. Transfer progress is stored in SQLite and emitted on state changes and at half-second intervals during writes.
 

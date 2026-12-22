@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import { entries } from "../../../catalog/models.json";
-import { catalogMatch, downloadAction, filterCatalog, transferring } from "./catalog";
+import { catalogMatch, downloadAction, filterCatalog, installedCatalogModel, transferring } from "./catalog";
+
+it("binds a catalog action only to the exact verified library record", () => {
+  const entry = entries[0];
+  const model = { id: "actual-library-id", path: "/renamed.gguf", verificationState: "ready" as const,
+    sizeBytes: entry.sizeBytes, sha256: entry.sha256 };
+  const sameName = { ...model, id: "manual", path: "/" + entry.fileName, sha256: null };
+  const missing = { ...model, id: "gone", verificationState: "missing" as const };
+  expect(installedCatalogModel(entry, [sameName, missing])).toBeUndefined();
+  expect(installedCatalogModel(entry, [sameName, missing, model])?.id).toBe(model.id);
+});
 
 const transfer = { catalogId: entries[0].id, totalBytes: 200, receivedBytes: 120, error: null };
 

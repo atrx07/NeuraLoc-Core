@@ -1,5 +1,5 @@
 import { Download, Pause, Play, RefreshCw, RotateCcw, Settings2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { CatalogEntry, ModelDownload } from "../../types/domain";
@@ -11,8 +11,9 @@ const labels: Record<ModelDownload["state"], string> = {
   failed: "Failed", verifying: "Verifying SHA-256 and GGUF", completed: "Completed",
 };
 
-export function DownloadRow({ entry, job, online, installed }: {
+export function DownloadRow({ entry, job, online, installed, children }: {
   entry: CatalogEntry; job?: ModelDownload; online: boolean; installed: boolean;
+  children?: ReactNode;
 }) {
   const busy = useAppStore((state) => state.downloads.some(transferring));
   const setView = useAppStore((state) => state.setActiveView);
@@ -57,6 +58,7 @@ export function DownloadRow({ entry, job, online, installed }: {
       {job?.error && !installed && <span className="download-error" role="alert">{job.error}</span>}
       {!online && action && action !== "Pause" && <span>Internet access is off</span>}
     </div>
+    {installed && !action && children}
     {action && <div className="download-actions">
       {online || action === "Pause" ? <>
         {canRestart && <button type="button" className="icon-button" disabled={busy || pending}

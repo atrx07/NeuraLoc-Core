@@ -69,6 +69,7 @@ import {
 } from "./model-selection";
 import { chatMessagesWithSystemPrompt, promptIds, promptLabel, rememberedPrompt, userPromptOnly } from "./prompt-selection";
 import { PromptInspector } from "./PromptInspector";
+import { ChatCatalog } from "./ChatCatalog";
 import { formatBytes } from "../../utils/format";
 import { MemoryRetryButton } from "../models/MemoryRetryButton";
 import { lastLoadLabel, modelAdvisory, modelBlock, runtimeBlock } from "../models/model-format";
@@ -95,6 +96,7 @@ export function ChatWorkspace() {
   const [conversationModelId, setConversationModelId] = useState<string | null>(null);
   const [selectedPrompt, setSelectedPrompt] = useState<CompiledPrompt | null>(null);
   const [inspectingPrompt, setInspectingPrompt] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const userLayer = selectedPrompt?.layers.find((layer) => layer.kind === "user");
   const [modelOperation, setModelOperation] = useState<"load" | "stop" | null>(null);
   const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID());
@@ -210,7 +212,11 @@ export function ChatWorkspace() {
   useEffect(() => {
     const previous = previousView.current;
     previousView.current = activeView;
-    if (activeView !== "chat" || (previous === "chat" && !libraryRevision)) return;
+    if (activeView !== "chat") {
+      setCatalogOpen(false);
+      return;
+    }
+    if (previous === "chat" && !libraryRevision) return;
     let cancelled = false;
     void Promise.all([bridge.listModels(), bridge.listModelFitEstimates().catch(() => [])])
       .then(([availableModels, fits]) => {
@@ -441,6 +447,10 @@ export function ChatWorkspace() {
   }
 
   async function selectModel(value: string) {
+    if (value === "catalog") {
+      setCatalogOpen(true);
+      return;
+    }
     if (value === "manage") {
       setActiveView("models");
       return;
@@ -767,6 +777,14 @@ export function ChatWorkspace() {
       : "Select and load a model to begin";
 
   return <div className="chat-layout">
+    {catalogOpen && activeView === "chat" && <ChatCatalog
+      models={models}
+      runtimeIssue={runtimeIssue}
+      fits={fitsByModelId}
+      busy={loading || modelOperation !== null || generating || recovering}
+      onClose={() => setCatalogOpen(false)}
+      onSelect={(id) => { setCatalogOpen(false); void selectModel(id); }}
+    />}
     {inspectingPrompt && <PromptInspector selected={selectedPrompt} prompts={prompts}
       onClose={() => setInspectingPrompt(false)} onApply={applyPrompt} />}
     <aside className={`conversation-rail ${historyOpen ? "open" : ""}`}>
@@ -855,6 +873,7 @@ export function ChatWorkspace() {
           {groups.unavailable.length > 0 && <optgroup label="Unavailable">
             {groups.unavailable.map((model) => <option disabled key={model.id} value={model.id}>{model.displayName} - {modelBlock(model)}</option>)}
           </optgroup>}
+          <option value="catalog">Browse model catalog...</option>
           <option value="manage">Manage models...</option>
         </select></label>
         <label>System prompt<select
@@ -911,7 +930,7 @@ export function ChatWorkspace() {
             : "Select an installed GGUF model and a system prompt. Messages stay on this device."}</p>
         {loadButton}
         {lastLoad && !loadBlock && <small className="chat-load-time">{lastLoad}</small>}
-        {!selectedModel && <button className="secondary-button" onClick={() => setActiveView("models")} type="button"><Download size={16} /> Find a model</button>}
+        {!selectedModel && <button className="secondary-button" onClick={() => setCatalogOpen(true)} type="button"><Download size={16} /> Find a model</button>}
       </div> : <div aria-live="polite" className={`message-viewport ${error ? "has-error" : ""}`} onScroll={handleMessageScroll} ref={messageViewport}>
         {messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>
           <div className="message-avatar">{message.role === "user" ? <User size={15} /> : <Bot size={15} />}</div>
