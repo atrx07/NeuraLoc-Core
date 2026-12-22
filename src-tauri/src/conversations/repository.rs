@@ -19,7 +19,7 @@ const CONVERSATION_COLUMNS: &str = "
     c.id, c.title, c.model_id, m.display_name, c.prompt_version_id,
     p.stable_name, pv.version, c.generation_settings_json, c.context_strategy,
     c.pinned, c.created_at, c.updated_at, c.source_conversation_id,
-    c.branch_message_id
+    c.branch_message_id, c.project_version_id, c.memory_version_id
 ";
 
 const MESSAGE_COLUMNS: &str = "
@@ -71,7 +71,7 @@ impl ConversationRepository {
         let stored = statement
             .query_map(
                 params![query, pattern, i64::from(limit), i64::from(offset)],
-                |row| Ok((StoredConversation::from_row(row)?, row.get::<_, i64>(14)?)),
+                |row| Ok((StoredConversation::from_row(row)?, row.get::<_, i64>(16)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?;
         stored
@@ -135,15 +135,25 @@ impl ConversationRepository {
         let transaction = connection.transaction()?;
         let existing = transaction
             .query_row(
-                "SELECT model_id, prompt_version_id FROM conversations WHERE id = ?1",
+                "SELECT model_id, prompt_version_id, project_version_id, memory_version_id
+                 FROM conversations WHERE id = ?1",
                 [input.conversation_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
             )
             .optional()?;
         match existing {
-            Some((model_id, prompt_version_id)) => {
+            Some((model_id, prompt_version_id, project_version_id, memory_version_id)) => {
                 if model_id != input.model_id
                     || prompt_version_id.as_deref() != input.prompt_version_id
+                    || project_version_id.as_deref() != input.project_version_id
+                    || memory_version_id.as_deref() != input.memory_version_id
                 {
                     return Err(AppError::Conflict(
                         "the conversation model or prompt binding does not match".into(),
@@ -154,8 +164,8 @@ impl ConversationRepository {
                 transaction.execute(
                     "INSERT INTO conversations(
                        id, title, model_id, prompt_version_id, generation_settings_json,
-                       context_strategy, pinned, created_at, updated_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?7)",
+                       context_strategy, pinned, created_at, updated_at, project_version_id, memory_version_id
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?7, ?8, ?9)",
                     params![
                         input.conversation_id,
                         title,
@@ -164,6 +174,8 @@ impl ConversationRepository {
                         settings_json,
                         input.context_strategy,
                         now,
+                        input.project_version_id,
+                        input.memory_version_id,
                     ],
                 )?;
             }
@@ -400,12 +412,12 @@ impl ConversationRepository {
             "INSERT INTO conversations(
                id, title, model_id, prompt_version_id, generation_settings_json,
                context_strategy, pinned, created_at, updated_at,
-               source_conversation_id, branch_message_id
+               source_conversation_id, branch_message_id, project_version_id, memory_version_id
              )
              SELECT ?2,
                     CASE WHEN length(title) > 111 THEN substr(title, 1, 111) ELSE title END || ' (branch)',
                     model_id, prompt_version_id, generation_settings_json,
-                    context_strategy, 0, ?4, ?4, ?1, ?3
+                    context_strategy, 0, ?4, ?4, ?1, ?3, project_version_id, memory_version_id
              FROM conversations WHERE id = ?1",
             params![
                 source_conversation_id,
@@ -571,6 +583,8 @@ struct StoredConversation {
     model_id: String,
     model_name: String,
     prompt_version_id: Option<String>,
+    project_version_id: Option<String>,
+    memory_version_id: Option<String>,
     prompt_name: Option<String>,
     prompt_version: Option<i64>,
     generation_settings_json: String,
@@ -599,6 +613,8 @@ impl StoredConversation {
             updated_at: row.get(11)?,
             source_conversation_id: row.get(12)?,
             branch_message_id: row.get(13)?,
+            project_version_id: row.get(14)?,
+            memory_version_id: row.get(15)?,
         })
     }
 
@@ -633,6 +649,8 @@ impl TryFrom<StoredConversation> for ConversationRecord {
             model_id: value.model_id,
             model_name: value.model_name,
             prompt_version_id: value.prompt_version_id,
+            project_version_id: value.project_version_id,
+            memory_version_id: value.memory_version_id,
             prompt_name: value.prompt_name,
             prompt_version: optional_u32(value.prompt_version, "prompt version")?,
             generation_settings: serde_json::from_str(&value.generation_settings_json).map_err(

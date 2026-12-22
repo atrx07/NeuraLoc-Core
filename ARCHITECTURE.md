@@ -213,6 +213,8 @@ CREATE TABLE conversations (
   title TEXT NOT NULL,
   model_id TEXT REFERENCES models(id),
   prompt_version_id TEXT REFERENCES prompt_versions(id),
+  project_version_id TEXT REFERENCES prompt_versions(id),
+  memory_version_id TEXT REFERENCES prompt_versions(id),
   generation_settings_json TEXT NOT NULL,
   context_strategy TEXT NOT NULL,
   pinned INTEGER NOT NULL DEFAULT 0,
@@ -318,7 +320,7 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `start_engine` | model ID, optional context/threads | ready engine status |
 | `stop_engine` | engine session ID | final engine status |
 | `get_engine_logs` | engine session ID | bounded redacted log snapshot |
-| `start_chat_generation` | job/conversation/user/assistant/session IDs, prompt version, bounded messages, output limit | durable draft/final state plus exact rolling context report, non-thinking streamed text, and usage |
+| `start_chat_generation` | job/conversation/user/assistant/session IDs, user/project/memory version IDs, bounded messages, output limit | durable draft/final state plus exact rolling context report, non-thinking streamed text, and usage |
 | `cancel_chat_generation` | job ID | cancellation accepted |
 | `submit_job` | typed job request | job ID |
 | `cancel_job` | job ID | accepted/current state |

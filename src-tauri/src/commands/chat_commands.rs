@@ -36,6 +36,8 @@ pub struct StartChatGenerationRequest {
     message_id: String,
     session_id: String,
     prompt_version_id: Option<String>,
+    project_version_id: Option<String>,
+    memory_version_id: Option<String>,
     messages: Vec<ChatMessage>,
     max_output_tokens: u32,
 }
@@ -114,7 +116,8 @@ pub async fn start_chat_generation(
     validate_request(&request)?;
     let compiled = state.prompts.compile(&CompilePromptRequest {
         version_id: request.prompt_version_id.clone(),
-        ..Default::default()
+        project_version_id: request.project_version_id.clone(),
+        memory_version_id: request.memory_version_id.clone(),
     })?;
     check_system_content(&request.messages, &compiled.content)?;
     let runtime = state.engines.status().await?;
@@ -152,6 +155,8 @@ pub async fn start_chat_generation(
         job_id: &request.job_id,
         model_id,
         prompt_version_id: request.prompt_version_id.as_deref(),
+        project_version_id: request.project_version_id.as_deref(),
+        memory_version_id: request.memory_version_id.as_deref(),
         user_content,
         max_output_tokens: request.max_output_tokens,
         context_strategy: ROLLING_WINDOW_STRATEGY,
@@ -558,9 +563,6 @@ fn validate_request(request: &StartChatGenerationRequest) -> AppResult<()> {
     validate_id(&request.user_message_id, "user message")?;
     validate_id(&request.message_id, "message")?;
     validate_id(&request.session_id, "engine session")?;
-    if let Some(prompt_version_id) = &request.prompt_version_id {
-        validate_id(prompt_version_id, "prompt version")?;
-    }
     if request.messages.is_empty() || request.messages.len() > MAX_MESSAGES {
         return Err(AppError::Operation(format!(
             "chat requires between 1 and {MAX_MESSAGES} messages"
@@ -615,6 +617,8 @@ mod tests {
             message_id: "message-1".into(),
             session_id: "session-1".into(),
             prompt_version_id: None,
+            project_version_id: None,
+            memory_version_id: None,
             messages: vec![ChatMessage {
                 role: ChatRole::User,
                 content: "Hello".into(),

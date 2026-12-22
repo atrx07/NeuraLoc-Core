@@ -137,7 +137,14 @@ impl ConversationService {
         ] {
             validate_id(value, label)?;
         }
-        if let Some(prompt_version_id) = input.prompt_version_id {
+        for prompt_version_id in [
+            input.prompt_version_id,
+            input.project_version_id,
+            input.memory_version_id,
+        ]
+        .into_iter()
+        .flatten()
+        {
             validate_id(prompt_version_id, "prompt version")?;
         }
         validate_content(input.user_content, MAX_MESSAGE_BYTES, "user message")?;
@@ -425,6 +432,8 @@ pub(crate) mod tests {
                 job_id,
                 model_id: "model-1",
                 prompt_version_id: None,
+                project_version_id: None,
+                memory_version_id: None,
                 user_content: "Explain durable local chat.",
                 max_output_tokens: 512,
                 context_strategy: ROLLING_WINDOW_STRATEGY,
@@ -574,6 +583,8 @@ pub(crate) mod tests {
             job_id: "job-4",
             model_id: "model-2",
             prompt_version_id: None,
+            project_version_id: None,
+            memory_version_id: None,
             user_content: "This must roll back.",
             max_output_tokens: 512,
             context_strategy: ROLLING_WINDOW_STRATEGY,
@@ -772,6 +783,72 @@ pub(crate) mod tests {
             .messages
             .iter()
             .all(|message| message.source_message_id.is_none()));
+        drop(service);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn layer_versions_survive_restart_branch_and_export_and_cannot_drift() {
+        use crate::prompts::{CreatePromptRequest, PromptService};
+        let (service, database, directory) = service();
+        let prompts = PromptService::new(Arc::clone(&database));
+        let create = |name: &str| {
+            prompts
+                .create(CreatePromptRequest {
+                    name: name.into(),
+                    content: format!("Private {name} body"),
+                })
+                .unwrap()
+        };
+        let project = create("Project");
+        let memory = create("Memory");
+        let context = context_report(512);
+        let turn = |service: &ConversationService, project_version_id, memory_version_id| {
+            service.begin_turn(BeginTurnInput {
+                conversation_id: "layer-chat",
+                user_message_id: "u",
+                assistant_message_id: "a",
+                job_id: "job",
+                model_id: "model-1",
+                prompt_version_id: None,
+                project_version_id,
+                memory_version_id,
+                user_content: "Hello",
+                max_output_tokens: 512,
+                context_strategy: ROLLING_WINDOW_STRATEGY,
+                context: &context,
+            })
+        };
+        let p = Some(project.version.id.as_str());
+        let m = Some(memory.version.id.as_str());
+        turn(&service, p, m).unwrap();
+        prompts.soft_delete(&project.prompt.profile_id).unwrap();
+        drop(prompts);
+        drop(service);
+        drop(database);
+        let db = Arc::new(Database::open(&directory.join("test.db")).unwrap());
+        let service = ConversationService::new(db).unwrap();
+        assert!(matches!(
+            turn(&service, None, m),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            turn(&service, p, None),
+            Err(AppError::Conflict(_))
+        ));
+        let branch = service
+            .branch(BranchConversationRequest {
+                source_conversation_id: "layer-chat".into(),
+                new_conversation_id: "layer-branch".into(),
+                through_message_id: None,
+            })
+            .unwrap();
+        assert_eq!(branch.conversation.project_version_id.as_deref(), p);
+        assert_eq!(branch.conversation.memory_version_id.as_deref(), m);
+        let exported = service.export("layer-chat").unwrap();
+        assert!(exported.content.contains(&project.version.id));
+        assert!(exported.content.contains(&memory.version.id));
+        assert!(!exported.content.contains("Private"));
         drop(service);
         let _ = std::fs::remove_dir_all(directory);
     }

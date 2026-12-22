@@ -45,6 +45,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "context_windows",
         sql: include_str!("../../migrations/0007_context_windows.sql"),
     },
+    Migration {
+        version: 8,
+        name: "prompt_layers",
+        sql: include_str!("../../migrations/0008_prompt_layers.sql"),
+    },
 ];
 
 pub fn run(connection: &mut Connection) -> AppResult<()> {
@@ -93,7 +98,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(count, 7);
+        assert_eq!(count, 8);
     }
 
     #[test]
@@ -163,5 +168,7 @@ mod tests {
             .unwrap();
         assert!(conversation_columns.contains(&"source_conversation_id".to_string()));
         assert!(conversation_columns.contains(&"branch_message_id".to_string()));
+        assert!(conversation_columns.contains(&"project_version_id".to_string()));
+        assert!(conversation_columns.contains(&"memory_version_id".to_string()));
     }
 }
