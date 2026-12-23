@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local chat, image checkpoint indexing and CPU runtime verification. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local chat and experimental CPU text-to-image generation. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -105,13 +105,22 @@ Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDX
 
 In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check CPU fit**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Try a second resolution to compare estimates. Recheck the header explicitly if the file changed.
 
-The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. The report is a low-confidence snapshot, not a guarantee. Run it again after other apps change memory usage. Image generation remains disabled.
+The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. The report is a low-confidence snapshot, not a guarantee. Run it again after other apps change memory usage.
 
 ### Verify the image runtime (no model needed)
 
 In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Choose **Install** with internet access enabled, or use **Offline package** with the unchanged [official Windows x64 CPU ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-cpu-x64.zip). The app checks the pinned archive, installed files, CLI build, required options and CPU detection. **Verify** repeats the installed checks. Uninstalling this runtime leaves Chat and model files alone.
 
-**Verified** here means the runtime probes passed. It does not mean a checkpoint will fit in RAM or generate an image. Generation is not enabled yet.
+**Verified** here means the runtime probes passed. It does not mean a checkpoint will fit in RAM or generate an image.
+
+### First CPU image (experimental)
+
+1. Stop any loaded Chat model. Install the image runtime above and import a trusted single-file SD 1.x checkpoint in **Images**.
+2. Open its memory icon. Try `A red ceramic cup on a white table`, 512 x 512, 8 steps, CFG 7 and seed 42.
+3. Select **Check CPU fit**. If RAM is sufficient, select **Generate image**. The app checks the package, file and RAM again. An unavailable or over-budget reading blocks launch.
+4. Switch to Hardware and back. The job shows its stage and elapsed time. On success check the preview and saved PNG path. Run again and use **Stop generation** before saving to check cancellation.
+
+This is one CPU image at a time, not GPU generation. The fixture and simulated UI flows passed; a real SD checkpoint run is still pending. The latest preview lasts for this app session. Saved files remain under `outputs/images` in app data. Gallery browsing is next.
 
 ## Browser UI Preview
 

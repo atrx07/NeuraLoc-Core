@@ -1,7 +1,12 @@
 import { create } from "zustand";
-import type { ModelDownload, NavigationId, Theme } from "../types/domain";
+import type { ImageJob, ModelDownload, NavigationId, Theme } from "../types/domain";
+
+export function imageRunning(job: ImageJob | null) {
+  return !!job && ["preparing", "running", "cancelling", "saving"].includes(job.phase);
+}
 
 interface AppStore {
+  imageJob: ImageJob | null;
   activeView: NavigationId;
   sidebarCollapsed: boolean;
   theme: Theme;
@@ -15,6 +20,7 @@ interface AppStore {
 }
 
 export const useAppStore = create<AppStore>((set) => ({
+  imageJob: null,
   activeView: "chat",
   sidebarCollapsed: false,
   theme: "dark",

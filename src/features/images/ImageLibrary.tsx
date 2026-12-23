@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Boxes, CheckCircle2, FilePlus2, LoaderCircle, MemoryStick, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { ImageFitForm } from "./ImageFitForm";
+import { ImageJobView } from "./ImageJobView";
+import { imageRunning, useAppStore } from "../../stores/app-store";
 import { bridge } from "../../services/bridge";
 import type { ImageCheckpoint } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
@@ -8,6 +10,7 @@ import { formatBytes } from "../../utils/format";
 const labels = { ready: "Header checked", missing: "Missing", invalid: "Invalid", metadata_pending: "Unchecked" };
 
 export function ImageLibrary() {
+  const job = useAppStore((state) => state.imageJob);
   const [models, setModels] = useState<ImageCheckpoint[]>([]);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -66,6 +69,7 @@ export function ImageLibrary() {
         {busy === "import" ? <LoaderCircle size={16} className="spin" /> : <FilePlus2 size={16} />} Import checkpoint
       </button>
     </div>
+    {job && <ImageJobView key={job.id} job={job} name={models.find((m) => m.id === job.modelId)?.displayName} />}
     {error && <div className="error-banner" role="alert"><AlertTriangle size={16} /><span>{error}</span>
       <button type="button" title="Refresh library" aria-label="Refresh library" onClick={() => void change("refresh")}><RefreshCw size={15} /></button>
       <button type="button" aria-label="Dismiss error" onClick={() => setError(null)}><X size={15} /></button>
@@ -76,7 +80,7 @@ export function ImageLibrary() {
     {busy === "loading" ? <div className="loading-state"><LoaderCircle size={16} className="spin" /> Reading library...</div>
       : !models.length ? <div className="empty-state">
         <span><Boxes size={26} /></span><h2>No image checkpoints</h2>
-        <p>Local files stay in their original folders. Image generation is not available yet.</p>
+        <p>Local files stay in their original folders. Generation requires the stable-diffusion.cpp CPU runtime.</p>
       </div> : <>
         <div className="catalog-filters">
           <span>{models.length} indexed / {formatBytes(models.reduce((sum, model) => sum + model.sizeBytes, 0))}</span>
@@ -100,7 +104,7 @@ export function ImageLibrary() {
               <button type="button" className="icon-button" disabled={!!busy} title="Recheck header" aria-label={`Recheck ${model.displayName}`} onClick={() => void change("recheck", model)}>
                 {busy === model.id ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
               </button>
-              <button type="button" className="icon-button danger-action" disabled={!!busy} title="Remove library record" aria-label={`Remove ${model.displayName}`} onClick={() => void change("remove", model)}>
+              <button type="button" className="icon-button danger-action" disabled={!!busy || (imageRunning(job) && job?.modelId === model.id)} title="Remove library record" aria-label={`Remove ${model.displayName}`} onClick={() => void change("remove", model)}>
                 <Trash2 size={15} />
               </button>
             </div>
@@ -110,7 +114,6 @@ export function ImageLibrary() {
         </ul>
         {!matches.length && <div className="empty-state"><h2>No matching checkpoints</h2>
           <button type="button" className="secondary-button" onClick={() => setQuery("")}>Clear search</button></div>}
-        <p className="checkpoint-note">Header and memory checks only. Image generation is not available yet.</p>
       </>}
   </section>;
 }

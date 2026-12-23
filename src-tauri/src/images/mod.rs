@@ -1,0 +1,311 @@
+mod output;
+#[cfg(test)]
+mod tests;
+
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+use crate::{
+    engine_packages::{EnginePackageService, SD_CPU_PACKAGE_ID},
+    engines::EngineRuntimeService,
+    errors::{AppError, AppResult},
+    models::{ImageRequest, ModelService},
+    processes::{EngineLifecycle, ProcessManager},
+    storage::Database,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Preparing,
+    Running,
+    Cancelling,
+    Saving,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+impl Phase {
+    fn active(self) -> bool {
+        matches!(
+            self,
+            Self::Preparing | Self::Running | Self::Cancelling | Self::Saving
+        )
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageStatus {
+    id: Uuid,
+    model_id: String,
+    phase: Phase,
+    elapsed_seconds: u64,
+    seed: u32,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+struct Job {
+    status: ImageStatus,
+    started: Instant,
+    preview: Option<Vec<u8>>,
+}
+
+pub struct ImageJobs {
+    current: Mutex<Option<Job>>,
+    data: PathBuf,
+    database: Arc<Database>,
+    engines: Arc<EngineRuntimeService>,
+    packages: Arc<EnginePackageService>,
+    models: Arc<ModelService>,
+    processes: Arc<ProcessManager>,
+}
+
+impl ImageJobs {
+    pub fn new(
+        data: &Path,
+        database: Arc<Database>,
+        engines: Arc<EngineRuntimeService>,
+        packages: Arc<EnginePackageService>,
+        models: Arc<ModelService>,
+        processes: Arc<ProcessManager>,
+    ) -> Self {
+        Self {
+            current: Mutex::new(None),
+            data: data.into(),
+            database,
+            engines,
+            packages,
+            models,
+            processes,
+        }
+    }
+
+    pub fn status(&self) -> Option<ImageStatus> {
+        let current = self.current.lock();
+        let job = current.as_ref()?;
+        let mut status = job.status.clone();
+        if status.phase.active() {
+            status.elapsed_seconds = job.started.elapsed().as_secs();
+        }
+        Some(status)
+    }
+
+    pub fn preview(&self, id: Uuid) -> AppResult<Vec<u8>> {
+        self.current
+            .lock()
+            .as_ref()
+            .filter(|job| job.status.id == id)
+            .and_then(|job| job.preview.clone())
+            .ok_or_else(|| AppError::Operation("This preview is no longer available.".into()))
+    }
+
+    pub fn cancel(&self, id: Uuid) -> bool {
+        let mut current = self.current.lock();
+        let Some(job) = current.as_mut() else {
+            return false;
+        };
+        if job.status.id != id || !matches!(job.status.phase, Phase::Preparing | Phase::Running) {
+            return false;
+        }
+        job.status.phase = Phase::Cancelling;
+        true
+    }
+
+    pub async fn shutdown(&self) {
+        if let Some(status) = self.status() {
+            self.cancel(status.id);
+        }
+        self.processes.stop_all().await;
+        // Let the owner remove temporary prompt and output files after the child exits.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            while self.status().is_some_and(|s| s.phase.active()) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+    }
+
+    fn advance(&self, phase: Phase) -> AppResult<()> {
+        let mut current = self.current.lock();
+        let job = current.as_mut().expect("active image job");
+        if job.status.phase == Phase::Cancelling {
+            return Err(AppError::Cancelled("Image generation stopped.".into()));
+        }
+        job.status.phase = phase;
+        Ok(())
+    }
+
+    fn begin(&self, request: &ImageRequest) -> AppResult<ImageStatus> {
+        request.validate()?;
+        let mut current = self.current.lock();
+        if current
+            .as_ref()
+            .is_some_and(|job| job.status.phase.active())
+        {
+            return Err(AppError::Conflict(
+                "An image job is already running.".into(),
+            ));
+        }
+        let status = ImageStatus {
+            id: Uuid::new_v4(),
+            model_id: request.model_id.clone(),
+            phase: Phase::Preparing,
+            elapsed_seconds: 0,
+            seed: request
+                .seed
+                .unwrap_or_else(|| (Uuid::new_v4().as_u128() as u32) & 0x7fff_ffff),
+            path: None,
+            error: None,
+        };
+        *current = Some(Job {
+            status: status.clone(),
+            started: Instant::now(),
+            preview: None,
+        });
+        Ok(status)
+    }
+
+    pub fn start(self: &Arc<Self>, request: ImageRequest) -> AppResult<ImageStatus> {
+        let status = self.begin(&request)?;
+        let jobs = Arc::clone(self);
+        let started = status.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = jobs.run(started, request).await;
+            jobs.finish(result);
+        });
+        Ok(status)
+    }
+
+    fn finish(&self, result: AppResult<(String, Vec<u8>)>) {
+        let mut current = self.current.lock();
+        let job = current.as_mut().expect("active image job");
+        job.status.elapsed_seconds = job.started.elapsed().as_secs();
+        job.status.phase = match result {
+            Ok((path, png)) => {
+                job.status.path = Some(path);
+                job.preview = Some(png);
+                Phase::Completed
+            }
+            Err(_) if job.status.phase == Phase::Cancelling => Phase::Cancelled,
+            Err(error) => {
+                job.status.error = Some(error.to_string());
+                Phase::Failed
+            }
+        };
+    }
+
+    async fn run(
+        &self,
+        status: ImageStatus,
+        request: ImageRequest,
+    ) -> AppResult<(String, Vec<u8>)> {
+        let _cpu = self.engines.reserve_image_cpu().await?;
+        let (_package, exe) = self.packages.acquire_image().await?;
+        self.advance(Phase::Preparing)?;
+        let stage = output::Stage::new(&self.data, status.id)?;
+        stage.prompts(&request.prompt, &request.negative_prompt)?;
+        let models = Arc::clone(&self.models);
+        let (request, file) = tokio::task::spawn_blocking(move || {
+            models.admit_image(&request).map(|file| (request, file))
+        })
+        .await
+        .map_err(|_| AppError::Operation("Image admission stopped.".into()))??;
+        let args = arguments(&request, &file.canonical_path, status.seed)?;
+        self.advance(Phase::Running)?;
+        let process = self
+            .processes
+            .spawn_image(&exe, &args, &stage.directory)
+            .await?;
+        self.wait(&process, Duration::from_secs(30 * 60)).await?;
+        self.advance(Phase::Saving)?;
+        let metadata = serde_json::json!({
+            "modelId":request.model_id, "modelName":file.display_name, "packageId":SD_CPU_PACKAGE_ID,
+            "width":request.width, "height":request.height, "steps":request.steps,
+            "seed":status.seed, "cfgScale":request.cfg_scale, "sampler":"euler", "backend":"cpu"
+        });
+        let db = Arc::clone(&self.database);
+        tokio::task::spawn_blocking(move || {
+            stage.publish(&db, request.width, request.height, &metadata.to_string())
+        })
+        .await
+        .map_err(|_| AppError::Operation("Image validation stopped.".into()))?
+    }
+
+    async fn wait(&self, process: &str, limit: Duration) -> AppResult<()> {
+        let started = Instant::now();
+        loop {
+            let cancelled = self
+                .current
+                .lock()
+                .as_ref()
+                .is_some_and(|job| job.status.phase == Phase::Cancelling);
+            if cancelled || started.elapsed() >= limit {
+                self.processes
+                    .stop_with_grace(process, Duration::from_millis(100))
+                    .await?;
+                return Err(if cancelled {
+                    AppError::Cancelled("Image generation stopped.".into())
+                } else {
+                    AppError::Engine("Image generation timed out.".into())
+                });
+            }
+            let summary = self
+                .processes
+                .summary(process)
+                .await
+                .ok_or_else(|| AppError::Process("Image process missing.".into()))?;
+            if summary.state.is_terminal() {
+                if summary.state == EngineLifecycle::Stopped && summary.exit_code == Some(0) {
+                    return Ok(());
+                }
+                return Err(AppError::Engine(format!(
+                    "Image runtime stopped (exit {:?}). Check the checkpoint and available RAM.",
+                    summary.exit_code
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+}
+
+fn arguments(request: &ImageRequest, model: &Path, seed: u32) -> AppResult<Vec<String>> {
+    let model = model
+        .to_str()
+        .ok_or_else(|| AppError::InvalidPath("Invalid checkpoint path.".into()))?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
+    Ok(vec![
+        "--model".into(),
+        model.into(),
+        "--backend".into(),
+        "cpu".into(),
+        "--threads".into(),
+        threads.to_string(),
+        "--sampling-method".into(),
+        "euler".into(),
+        "--prompt-file".into(),
+        "prompt.txt".into(),
+        "--negative-prompt-file".into(),
+        "negative.txt".into(),
+        "--width".into(),
+        request.width.to_string(),
+        "--height".into(),
+        request.height.to_string(),
+        "--steps".into(),
+        request.steps.to_string(),
+        "--cfg-scale".into(),
+        request.cfg_scale.to_string(),
+        "--seed".into(),
+        seed.to_string(),
+        "--output".into(),
+        "result.png".into(),
+    ])
+}

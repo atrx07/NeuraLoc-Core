@@ -8,6 +8,7 @@ mod engines;
 mod errors;
 mod events;
 mod hardware;
+mod images;
 mod models;
 mod processes;
 mod prompts;
@@ -61,6 +62,10 @@ pub fn run() {
             commands::model_commands::list_models,
             commands::model_commands::list_image_checkpoints,
             commands::model_commands::preflight_image,
+            commands::image_commands::start_image_generation,
+            commands::image_commands::get_image_job,
+            commands::image_commands::cancel_image_generation,
+            commands::image_commands::get_image_preview,
             commands::model_commands::import_image_checkpoint,
             commands::model_commands::recheck_image_checkpoint,
             commands::model_commands::remove_image_checkpoint,
@@ -93,7 +98,7 @@ pub fn run() {
     application.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             if let Some(state) = app_handle.try_state::<AppState>() {
-                tauri::async_runtime::block_on(state.processes.stop_all());
+                tauri::async_runtime::block_on(state.images.shutdown());
             }
         }
     });

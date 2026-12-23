@@ -2104,6 +2104,7 @@ dependencies = [
  "aws-lc-rs",
  "chrono",
  "parking_lot",
+ "png 0.17.16",
  "reqwest",
  "rusqlite",
  "safetensors",

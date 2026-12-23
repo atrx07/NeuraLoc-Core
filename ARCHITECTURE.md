@@ -312,6 +312,10 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `list_models` | none | language model summaries only |
 | `list_image_checkpoints` | none | image checkpoint summaries |
 | `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` CPU fit and RAM components only |
+| `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
+| `get_image_job` | none | latest status, including stage and elapsed seconds, or null |
+| `cancel_image_generation` | job UUID | whether cancellation was accepted |
+| `get_image_preview` | last successful current job UUID | validated PNG bytes |
 | `import_image_checkpoint` | dialog-granted safetensors path | indexed record ID |
 | `recheck_image_checkpoint` | image record ID | updates header status or marks invalid/missing |
 | `remove_image_checkpoint` | image record ID | metadata removal only |
@@ -377,7 +381,13 @@ The package service shares the application ProcessManager. Image installation an
 
 ## Image request preflight
 
-The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits. Preflight is independent of package installation and grants no right to launch; the future execution path must recheck the runtime, file and memory immediately before spawning.
+The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits. Preflight is independent of package installation and grants no right to launch; the execution path rechecks the runtime, file and memory immediately before spawning.
+
+### Managed image execution
+
+ImageJobs owns one in-memory job. Rust reserves the CPU runtime operation while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. The CPU route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Progress is phase-based, not an invented percentage. Cancellation targets the exact ID through preparation and running; saving is the commit boundary.
+
+The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The outputs row holds a job ID, generation parameters, model name/ID and package ID, not the prompt. A failed insert removes the published file. The latest preview is served from memory by job ID. No job replay or persistent Gallery browser yet.
 
 ## Image checkpoint indexing
 

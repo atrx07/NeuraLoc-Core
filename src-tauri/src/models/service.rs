@@ -101,6 +101,18 @@ impl ModelService {
     }
 
     pub fn preflight_image(&self, request: &ImageRequest) -> AppResult<ImagePreflight> {
+        self.check_image(request).map(|(_, report)| report)
+    }
+
+    pub fn admit_image(&self, request: &ImageRequest) -> AppResult<GrantedModelFile> {
+        let (file, report) = self.check_image(request)?;
+        if report.fit == crate::scheduler::resource_policy::FitLabel::NotRecommended {
+            return Err(AppError::Engine("Insufficient available RAM after the system reserve. Free memory or reduce the resolution.".into()));
+        }
+        Ok(file)
+    }
+
+    fn check_image(&self, request: &ImageRequest) -> AppResult<(GrantedModelFile, ImagePreflight)> {
         request.validate()?;
         let _guard = self.image_operation.lock();
         let path = self.repository.image_path(&request.model_id)?;
@@ -112,11 +124,12 @@ impl ModelService {
         })?;
         self.repository
             .check_image_identity(&request.model_id, &file, &inspection)?;
-        request.estimate(
+        let report = request.estimate(
             &inspection,
             file.size_bytes,
             &HardwareService::live_memory(),
-        )
+        )?;
+        Ok((file, report))
     }
 
     pub fn recheck_image(&self, id: &str) -> AppResult<()> {

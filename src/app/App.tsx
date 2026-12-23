@@ -8,7 +8,7 @@ import { SettingsView } from "../features/settings/SettingsView";
 import { PromptLibraryView } from "../features/prompts/PromptLibraryView";
 import { WorkspaceView } from "../features/workspaces/WorkspaceView";
 import { bridge } from "../services/bridge";
-import { useAppStore } from "../stores/app-store";
+import { imageRunning, useAppStore } from "../stores/app-store";
 import type { AppSnapshot } from "../types/domain";
 
 const viewTitles = {
@@ -31,7 +31,26 @@ export function App() {
   const setTheme = useAppStore((state) => state.setTheme);
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const activeDownload = useAppStore((state) => state.downloads.some(transferring));
-  const jobCount = (snapshot?.activeJobs ?? 0) + Number(activeDownload);
+  const imageJob = useAppStore((state) => state.imageJob);
+  const jobCount = (snapshot?.activeJobs ?? 0) + Number(activeDownload) + Number(imageRunning(imageJob));
+
+  useEffect(() => {
+    if (imageJob && !imageRunning(imageJob)) return;
+    let disposed = false;
+    let timer: number;
+    async function refresh() {
+      try {
+        const status = await bridge.getImageJob();
+        if (!disposed && useAppStore.getState().imageJob === imageJob && status !== imageJob) {
+          useAppStore.setState({ imageJob: status });
+        }
+      } catch {
+        if (!disposed) timer = window.setTimeout(refresh, 2000);
+      }
+    }
+    timer = window.setTimeout(refresh, imageJob ? 700 : 0);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [imageJob]);
 
   useEffect(() => {
     let disposed = false;

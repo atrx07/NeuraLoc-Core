@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { LoaderCircle, MemoryStick } from "lucide-react";
+import { ImagePlus, LoaderCircle, MemoryStick } from "lucide-react";
+import { imageRunning, useAppStore } from "../../stores/app-store";
 import { bridge } from "../../services/bridge";
 import type { ImageCheckpoint, ImagePreflight } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
@@ -15,6 +16,7 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
   const [report, setReport] = useState<ImagePreflight | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const running = useAppStore((state) => imageRunning(state.imageJob));
   const side = model.family === "SDXL base" ? 1024 : 512;
 
   function resetReport() {
@@ -26,10 +28,12 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
     event.preventDefault();
     if (checking) return;
     const data = new FormData(event.currentTarget);
+    const generate = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "generate";
+    if (generate && (!report || report.fit === "not_recommended" || running)) return;
     resetReport();
     setChecking(true);
     try {
-      const result = await bridge.preflightImage({
+      const request = {
         modelId: model.id,
         prompt: String(data.get("prompt")),
         negativePrompt: String(data.get("negativePrompt")),
@@ -38,10 +42,15 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
         steps: Number(data.get("steps")),
         cfgScale: Number(data.get("cfgScale")),
         seed: data.get("seed") === "" ? null : Number(data.get("seed")),
-      });
-      setReport(result);
+      };
+      if (generate) {
+        const imageJob = await bridge.startImage(request);
+        useAppStore.setState({ imageJob });
+      } else {
+        setReport(await bridge.preflightImage(request));
+      }
     } catch (reason) {
-      setError((reason as { message?: string })?.message ?? "Could not check CPU memory.");
+      setError((reason as { message?: string })?.message ?? (generate ? "Could not start generation." : "Could not check CPU memory."));
     } finally {
       setChecking(false);
     }
@@ -49,7 +58,7 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
 
   return <form className="image-fit" aria-label="CPU memory check" onSubmit={check} onChange={resetReport}>
     <fieldset disabled={checking}>
-      <legend>Text to image / CPU preflight</legend>
+      <legend>Text to image / CPU</legend>
       <div className="image-prompts">
         <label>Prompt<textarea name="prompt" rows={2} maxLength={4096} required /></label>
         <label>Negative prompt<textarea name="negativePrompt" rows={2} maxLength={4096} placeholder="Optional" /></label>
@@ -70,6 +79,9 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
       <strong className={report.fit}>{fitLabels[report.fit]}</strong>
       <span>{formatBytes(report.estimatedRamBytes)} estimated / {formatBytes(report.usableRamBytes)} usable</span>
       <span>Low confidence · 1 image</span>
+      <button className="primary-button" type="submit" value="generate" disabled={running || checking || report.fit === "not_recommended"}>
+        <ImagePlus size={16} /> Generate image
+      </button>
       <dl>
         <div><dt>Weights + copy</dt><dd>{formatBytes(report.weightBytes)}</dd></div>
         <div><dt>Activations</dt><dd>{formatBytes(report.activationBytes)}</dd></div>

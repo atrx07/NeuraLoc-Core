@@ -213,7 +213,9 @@ Windows CPU runtime milestone: stable-diffusion.cpp `9c4cbc6` install, import, v
 
 Implemented: bounded single-image preflight in Images. Rust checks request limits, revalidates the indexed file and reports a low-confidence CPU RAM estimate using a fresh sample and system reserve. No engine is launched.
 
-Next: implement a managed CPU image job. Reverify the package and checkpoint, repeat memory admission immediately before launch, block unknown or over-budget requests and select the CPU backend explicitly. Add cancellation, progress and validated managed outputs before enabling generation. Then index gallery outputs.
+Implemented: single-job CPU generation, fresh package/checkpoint and RAM checks, stage and elapsed-time reporting, cancellation, validated PNG publishing, an outputs row and in-session preview. Fixture coverage is not real-model acceptance.
+
+Next: run the README smoke test with a trusted local SD 1.x file when RAM permits, check actual peak usage and cancellation, then build Gallery browsing from the outputs table. Add restart-safe preview lookup, missing-file handling and bounded thumbnails. SDXL validation, per-step progress and accelerated routes remain pending.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 

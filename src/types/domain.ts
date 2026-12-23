@@ -89,6 +89,16 @@ export interface ImageCheckpoint {
   verificationError: string | null;
 }
 
+export interface ImageJob {
+  id: string;
+  modelId: string;
+  phase: "preparing" | "running" | "cancelling" | "saving" | "completed" | "cancelled" | "failed";
+  elapsedSeconds: number;
+  seed: number;
+  path: string | null;
+  error: string | null;
+}
+
 export interface ImageRequest {
   modelId: string;
   prompt: string;

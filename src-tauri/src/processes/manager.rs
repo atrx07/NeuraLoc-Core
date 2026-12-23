@@ -63,6 +63,34 @@ impl ProcessManager {
         args: &[String],
         options: SpawnOptions,
     ) -> AppResult<String> {
+        self.spawn(label, executable, args, options, None).await
+    }
+
+    // Image CLI diagnostics can include prompt text. Never retain those streams.
+    pub async fn spawn_image(
+        &self,
+        executable: &Path,
+        args: &[String],
+        directory: &Path,
+    ) -> AppResult<String> {
+        self.spawn(
+            "Image generation",
+            executable,
+            args,
+            SpawnOptions::default(),
+            Some(directory),
+        )
+        .await
+    }
+
+    async fn spawn(
+        &self,
+        label: &str,
+        executable: &Path,
+        args: &[String],
+        options: SpawnOptions,
+        private_directory: Option<&Path>,
+    ) -> AppResult<String> {
         validate_spawn(label, args, &options.environment)?;
         let executable = canonical_executable(executable)?;
         let mut command = Command::new(&executable);
@@ -70,9 +98,17 @@ impl ProcessManager {
             .args(args)
             .env_clear()
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(directory) = private_directory {
+            command
+                .current_dir(directory)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        } else {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
         apply_baseline_environment(&mut command);
         command.envs(options.environment);
 

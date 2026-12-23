@@ -21,6 +21,7 @@ import type {
   EventEnvelope,
   HardwareSnapshot,
   ImageCheckpoint,
+  ImageJob,
   ImagePreflight,
   ImageRequest,
   ImportModelOutcome,
@@ -131,6 +132,22 @@ export const bridge = {
 
   async listImageCheckpoints(): Promise<ImageCheckpoint[]> {
     return isTauri() ? invoke<ImageCheckpoint[]>("list_image_checkpoints") : [];
+  },
+
+  async getImageJob(): Promise<ImageJob | null> {
+    return isTauri() ? invoke<ImageJob | null>("get_image_job") : null;
+  },
+
+  async startImage(request: ImageRequest): Promise<ImageJob> {
+    return invoke<ImageJob>("start_image_generation", { request });
+  },
+
+  async cancelImage(jobId: string): Promise<boolean> {
+    return invoke<boolean>("cancel_image_generation", { jobId });
+  },
+
+  async getImagePreview(jobId: string): Promise<ArrayBuffer> {
+    return invoke<ArrayBuffer>("get_image_preview", { jobId });
   },
 
   async preflightImage(request: ImageRequest): Promise<ImagePreflight> {

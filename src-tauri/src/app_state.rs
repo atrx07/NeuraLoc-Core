@@ -15,6 +15,7 @@ pub struct AppState {
     pub engine_packages: Arc<EnginePackageService>,
     pub engines: Arc<EngineRuntimeService>,
     pub hardware: HardwareService,
+    pub images: Arc<crate::images::ImageJobs>,
     pub models: Arc<ModelService>,
     pub processes: Arc<ProcessManager>,
     pub prompts: Arc<PromptService>,
@@ -58,6 +59,14 @@ impl AppState {
         let hardware = HardwareService::new(Arc::clone(&processes));
         let settings = SettingsService::load(Arc::clone(&database))?;
         Ok(Self {
+            images: Arc::new(crate::images::ImageJobs::new(
+                data_directory,
+                database.clone(),
+                engines.clone(),
+                engine_packages.clone(),
+                models.clone(),
+                processes.clone(),
+            )),
             downloads: crate::models::downloads::Downloads::new(
                 data_directory,
                 Arc::clone(&database),

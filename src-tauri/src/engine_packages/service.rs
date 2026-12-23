@@ -201,6 +201,23 @@ impl EnginePackageService {
 
     pub async fn verify(&self, package_id: &str) -> AppResult<EnginePackageRecord> {
         let _guard = self.lock_image(package_id)?;
+        self.verify_locked(package_id).await
+    }
+
+    pub async fn acquire_image(&self) -> AppResult<(tokio::sync::MutexGuard<'_, ()>, PathBuf)> {
+        let guard = self
+            .lock_image(SD_CPU_PACKAGE_ID)?
+            .expect("image package lock");
+        self.verify_locked(SD_CPU_PACKAGE_ID).await?;
+        Ok((
+            guard,
+            self.packages_root
+                .join(SD_CPU_PACKAGE_ID)
+                .join("sd-cli.exe"),
+        ))
+    }
+
+    async fn verify_locked(&self, package_id: &str) -> AppResult<EnginePackageRecord> {
         let manifest = self.manifest(package_id)?.clone();
         let mut record = self.repository.get(package_id)?.ok_or_else(|| {
             AppError::EnginePackage(format!("engine package {package_id} is not installed"))

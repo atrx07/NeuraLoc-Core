@@ -13,19 +13,19 @@ const GIB: u64 = 1 << 30;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageRequest {
     pub model_id: String,
-    prompt: String,
-    negative_prompt: String,
-    width: u32,
-    height: u32,
-    steps: u32,
-    cfg_scale: f64,
-    seed: Option<u32>,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f64,
+    pub seed: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreflight {
-    fit: FitLabel,
+    pub(super) fit: FitLabel,
     confidence: FitConfidence,
     weight_bytes: u64,
     activation_bytes: u64,
@@ -37,7 +37,7 @@ pub struct ImagePreflight {
 }
 
 impl ImageRequest {
-    pub(super) fn validate(&self) -> AppResult<()> {
+    pub(crate) fn validate(&self) -> AppResult<()> {
         let invalid = |s: &str| AppError::InvalidSetting(s.into());
         if self.model_id.len() != 36 || uuid::Uuid::parse_str(&self.model_id).is_err() {
             return Err(invalid("Select an indexed image checkpoint."));
