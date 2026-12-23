@@ -211,7 +211,9 @@ Implemented: a separate Images library for local SD 1.x and SDXL base safetensor
 
 Windows CPU runtime milestone: stable-diffusion.cpp `9c4cbc6` install, import, verification, capability probes and uninstall are implemented. The opt-in real ZIP test passed without model weights.
 
-Next: validate bounded text-to-image requests, recheck checkpoint identity and estimate live CPU memory with a reserve before launch. Keep generation unavailable until admission, explicit backend selection, cancellation, progress and managed output validation are in place. Then index gallery outputs.
+Implemented: bounded single-image preflight in Images. Rust checks request limits, revalidates the indexed file and reports a low-confidence CPU RAM estimate using a fresh sample and system reserve. No engine is launched.
+
+Next: implement a managed CPU image job. Reverify the package and checkpoint, repeat memory admission immediately before launch, block unknown or over-budget requests and select the CPU backend explicitly. Add cancellation, progress and validated managed outputs before enabling generation. Then index gallery outputs.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 

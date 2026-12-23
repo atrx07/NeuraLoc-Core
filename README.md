@@ -101,6 +101,12 @@ Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDX
 
 **Header checked** means the tensor layout and selected component markers passed inspection. It is not a checksum, engine compatibility result or generation test. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are outside this checkpoint.
 
+### Estimate RAM before generation
+
+In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check CPU fit**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Try a second resolution to compare estimates. Recheck the header explicitly if the file changed.
+
+The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. The report is a low-confidence snapshot, not a guarantee. Run it again after other apps change memory usage. Image generation remains disabled.
+
 ### Verify the image runtime (no model needed)
 
 In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Choose **Install** with internet access enabled, or use **Offline package** with the unchanged [official Windows x64 CPU ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-cpu-x64.zip). The app checks the pinned archive, installed files, CLI build, required options and CPU detection. **Verify** repeats the installed checks. Uninstalling this runtime leaves Chat and model files alone.

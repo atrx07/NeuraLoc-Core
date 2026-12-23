@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     errors::{AppError, AppResult},
-    hardware::HardwareSnapshot,
+    hardware::{HardwareService, HardwareSnapshot},
     storage::Database,
 };
 
@@ -21,6 +21,7 @@ use super::{
     fit::estimate_cpu_fit,
     gguf::inspect_gguf,
     image::{self, ImageCheckpoint},
+    image_fit::{ImagePreflight, ImageRequest},
     path_grants::{GrantedModelFile, PathGrantService},
     repository::ModelRepository,
     types::{
@@ -79,6 +80,11 @@ impl ModelService {
     }
 
     fn inspect_image(&self, path: &str, id: Option<&str>) -> AppResult<String> {
+        let (file, inspection) = Self::read_image(path)?;
+        self.repository.save_image(&file, inspection, id)
+    }
+
+    fn read_image(path: &str) -> AppResult<(GrantedModelFile, image::Inspection)> {
         let file = PathGrantService::image_file(path)?;
         let inspection = image::inspect(&file)?;
         let after = PathGrantService::image_file(path)?;
@@ -91,7 +97,26 @@ impl ModelService {
                 "Image file changed during inspection.".into(),
             ));
         }
-        self.repository.save_image(&file, inspection, id)
+        Ok((file, inspection))
+    }
+
+    pub fn preflight_image(&self, request: &ImageRequest) -> AppResult<ImagePreflight> {
+        request.validate()?;
+        let _guard = self.image_operation.lock();
+        let path = self.repository.image_path(&request.model_id)?;
+        let (file, inspection) = Self::read_image(&path).map_err(|error| match error {
+            AppError::Io(_) => {
+                AppError::InvalidImage("Cannot read this file. Recheck the checkpoint.".into())
+            }
+            other => other,
+        })?;
+        self.repository
+            .check_image_identity(&request.model_id, &file, &inspection)?;
+        request.estimate(
+            &inspection,
+            file.size_bytes,
+            &HardwareService::live_memory(),
+        )
     }
 
     pub fn recheck_image(&self, id: &str) -> AppResult<()> {
@@ -472,6 +497,43 @@ mod tests {
     fn new_service(directory: &TestDirectory) -> ModelService {
         let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
         ModelService::new(database)
+    }
+
+    #[test]
+    fn preflight_rejects_replaced_files_until_explicit_recheck() {
+        let directory = TestDirectory::new();
+        let service = new_service(&directory);
+        let path = directory.0.join("test.safetensors");
+        let (prefix, size) = image::fixture(false);
+        std::fs::write(&path, prefix).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        let id = service.import_image(path.to_str().unwrap()).unwrap();
+        let request: ImageRequest = serde_json::from_value(serde_json::json!({
+            "modelId":id, "prompt":"mountains", "negativePrompt":"", "width":512,
+            "height":512,"steps":20,"cfgScale":7.5,"seed":0
+        }))
+        .unwrap();
+        service.preflight_image(&request).unwrap();
+        let original = directory.0.join("original.safetensors");
+        std::fs::rename(&path, &original).unwrap();
+        assert!(service.preflight_image(&request).is_err());
+        std::fs::copy(&original, &path).unwrap();
+        assert!(matches!(
+            service.preflight_image(&request),
+            Err(AppError::Conflict(_))
+        ));
+        service.recheck_image(&id).unwrap();
+        service.preflight_image(&request).unwrap();
+        service.remove_image(&id).unwrap();
+        assert!(matches!(
+            service.preflight_image(&request),
+            Err(AppError::ModelNotFound(_))
+        ));
     }
 
     #[test]

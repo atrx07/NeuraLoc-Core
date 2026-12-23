@@ -60,7 +60,9 @@ usable current RAM = current available RAM - system reserve
 
 For llama, qwen2 and qwen3 the explicit formula requires consistent scalar dimensions in the bounded GGUF preview. With those dimensions and a default context above 2,048, the selector also compares a 2,048-token estimate using the same reserve, weights and overhead. A local Qwen3 4B Q4_K_M CPU run with b9986 reported 576 MiB at 4,096 and 288 MiB at 2,048, matching the calculated KV buffers. Total process RAM remains an estimate. Incomplete or unsupported layouts use the full-width or file-size fallback. Known layer/embedding metadata receives `medium` confidence; the bounded fallback receives `low` confidence. The selector exposes the components and assumptions, groups `Excellent`/`Good` as recommended, keeps `Tight` or unconfirmed choices separate, and disables a successful `Not recommended` estimate. Fit probing is advisory: if a live hardware refresh fails, Chat still opens and marks the model unconfirmed. No CUDA/Vulkan VRAM or projector claim is made until those routes have verified engine packages and allocation data.
 
-For image pipelines, the estimate includes weights, text encoder, VAE, activation peak at requested dimensions/batch, backend workspace, and display reserve. Resolution therefore affects fit recommendations.
+### Image CPU preflight
+
+The single-image estimate includes the full file plus a potential float32 copy of all tensor elements (including text encoders and VAE). SD 1.x adds 4,096 bytes per output pixel for activations and 1 GiB workspace. SDXL base adds 6,144 bytes per pixel and 2 GiB workspace. These are provisional planning allowances, not measured peaks. Confidence stays low until calibrated with real runs. The same CPU reserve and fit thresholds as Chat apply. A missing or inconsistent RAM reading fails the check. This is not a GPU estimate or an allocation.
 
 ### Fit score
 

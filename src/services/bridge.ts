@@ -21,6 +21,8 @@ import type {
   EventEnvelope,
   HardwareSnapshot,
   ImageCheckpoint,
+  ImagePreflight,
+  ImageRequest,
   ImportModelOutcome,
   ModelDownload,
   ModelFitEstimate,
@@ -129,6 +131,11 @@ export const bridge = {
 
   async listImageCheckpoints(): Promise<ImageCheckpoint[]> {
     return isTauri() ? invoke<ImageCheckpoint[]>("list_image_checkpoints") : [];
+  },
+
+  async preflightImage(request: ImageRequest): Promise<ImagePreflight> {
+    if (!isTauri()) throw new Error("Memory checks require the desktop app.");
+    return invoke<ImagePreflight>("preflight_image", { request });
   },
 
   async importImageCheckpoint(): Promise<string | null> {

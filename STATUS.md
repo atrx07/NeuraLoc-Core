@@ -1,6 +1,6 @@
 # NeuraLoc-Core Status
 
-Status date: 2026-12-22
+Status date: 2026-12-23
 
 Project root: `C:\Users\atrx07\atrx\NeuraLoc-Core`
 
@@ -20,7 +20,7 @@ This checkpoint has durable local chat with independent branches, exact rolling 
 
 - Tauri v2 desktop application with one resizable window, 1280 x 820 default size and 900 x 620 minimum size.
 - React 18 renderer, strict TypeScript, Vite 6 build, Zustand UI state, and Lucide icons.
-- Images now indexes local single-file SD 1.x and SDXL base safetensors candidates. Search, header recheck, missing/invalid status and record-only removal are available. Image generation is not enabled.
+- Images now indexes local single-file SD 1.x and SDXL base safetensors candidates. Search, header recheck, missing/invalid status and record-only removal are available. CPU preflight validates settings and checkpoint identity and estimates memory without loading weights. Image generation is not enabled.
 - Responsive application shell with collapsible navigation for Chat, Images, Speech, Text to Speech, Models, Prompts, Gallery, Downloads, Hardware, Logs, and Settings.
 - Dark, light, and system theme handling. The chosen theme is persisted by the Rust settings service when running in Tauri.
 - Functional Hardware view with refresh, CPU/RAM summary, detected accelerators, capability evidence, telemetry fields, and warnings.
@@ -328,6 +328,7 @@ Indexes exist for prompt library ordering/version history, pinned/updated conver
 | `pause_model_download` | `catalogId` | `boolean` | Requests a pause for the matching transfer |
 | `list_models` | none | `ModelRecord[]` | Language models only |
 | `list_image_checkpoints` | none | `ImageCheckpoint[]` | Local image checkpoint summaries |
+| `preflight_image` | `ImageRequest` | `ImagePreflight` | Single-image CPU RAM estimate, no launch |
 | `import_image_checkpoint` | granted path | ID | Bounded safetensors inspection and indexing |
 | `recheck_image_checkpoint` | model ID | none | Refreshes image status |
 | `remove_image_checkpoint` | model ID | none | Removes image record, not file |
@@ -374,7 +375,8 @@ Current automated tests:
 
 - Frontend: 7 Vitest files, 43 tests covering verified catalog-to-library binding, transfer actions, catalog filtering and match confidence, prompt binding, clearing optional context, session-bound recovery, live context changes, context memory comparisons, page boundaries, direct restoration by ID, CPU timing labels, component and runtime gating, model preference migration and selection precedence, adaptive byte formatting, model metadata, fit-aware selector grouping/labels/readiness, exact/approximate context metrics, rolling kept/omitted reporting, stale-report rejection during preflight, immutable prompt/conversation restoration, persisted state mapping/order, inference-history filtering, first/later-turn retry planning, restored output-token bounds, and system-message ordering.
 - Images: synthetic SD 1.x and SDXL base headers cover layout, malformed input, missing components, reopens, duplicate imports, recovery and isolation from GGUF operations. Edge with simulated IPC at 1280 x 620 and 900 x 620 covered import errors, search, long paths, navigation, recheck and removal. Native checkpoint validation is pending.
-- Rust: 95 passing default tests on Windows x64 plus five ignored opt-in integration tests. Coverage includes model transfer policy, resume from actual file length after restart, disk reserve, collision and tamper protection, verified indexing, timestamped llama.cpp diagnostics, explicit KV dimensions, reduced-context fit, malformed metadata, memory error classification, terminal stderr capture, pinned and tied-timestamp pagination, live-stream draft writes, ownership and terminal guards, Unicode restart recovery, timing persistence and invalidation, GGUF component classification, legacy settings, JSON patch omission and clearing, SQLite preference persistence across reopens, invalid model IDs, CPU model-fit estimates and confidence fallbacks, newest-complete-turn rolling admission, mandatory-message preservation, invalid role-order rejection, persisted exact context reports, migration 7, transactional conversation behavior, and the existing prompt, chat, hardware, database, GGUF, model, process, and package suites.
+- Rust: 98 passing default tests on Windows x64 plus five ignored opt-in integration tests. Coverage includes model transfer policy, resume from actual file length after restart, disk reserve, collision and tamper protection, verified indexing, timestamped llama.cpp diagnostics, explicit KV dimensions, reduced-context fit, malformed metadata, memory error classification, terminal stderr capture, pinned and tied-timestamp pagination, live-stream draft writes, ownership and terminal guards, Unicode restart recovery, timing persistence and invalidation, GGUF component classification, legacy settings, JSON patch omission and clearing, SQLite preference persistence across reopens, invalid model IDs, CPU model-fit estimates and confidence fallbacks, newest-complete-turn rolling admission, mandatory-message preservation, invalid role-order rejection, persisted exact context reports, migration 7, transactional conversation behavior, and the existing prompt, chat, hardware, database, GGUF, model, process, and package suites.
+- Image preflight: Rust fixtures cover invalid requests, file replacement, explicit recheck, estimate scaling and the RAM reserve boundary. Headless Edge with simulated IPC passed form validation, estimate invalidation, insufficient RAM and changed-file states at 1280 x 620 and 900 x 620. Real image memory calibration remains pending.
 - Opt-in image runtime integration passed on Windows outside the sandbox: real offline ZIP, owned CLI and CPU checks, tamper and edited-inventory rejection, uninstall and zero active children. Headless Edge with simulated IPC passed package actions at 1280 x 620 and 900 x 620. No image model was loaded.
 - Opt-in recovery integration: `recovers_real_crashes_without_replaying_chat` passed with Qwen3 4B and b9986 using an isolated database and runtime copy. It injects a simulated timestamped memory diagnostic without exhausting RAM, checks reload suppression and one-time 2,048-token recovery on supported models, rejects repeated and stale retries, interrupts owned test processes during generation and idle, checks replacement sessions, stale-request rejection, the two-attempt limit, manual loading, cancellation, missing-model failure and zero remaining children. Edge with simulated events passed recovery controls and manual fallback at 1280 x 620 and 900 x 620. Native end-to-end UI acceptance remains pending. One separate adapter smoke run timed out waiting for Busy and required cleanup of its test server. Both opt-in model tests now clean up children before propagating assertion failures. The serial rerun passed both with no remaining llama-server processes. The original timeout was not reproduced.
 - Opt-in package integration: the ignored test downloads the pinned official archive, completes install, runs the real `llama-server.exe --version --help` probe and observes build `9986`, verifies the exact files, and uninstalls in a temporary application-data directory; it passed on 2026-07-13.
@@ -430,7 +432,7 @@ The local debug build includes the selector compatibility checks and last succes
 - Model-template options, Markdown rendering and reasoning presentation. Exact rolling context budgeting, durable branched storage/history/restoration, startup interruption recovery, streaming, stop/retry, and live context visibility are implemented.
 - Native desktop acceptance of the new paged rail and mid-stream interruption recovery with a real model remains pending.
 - Release catalog key management, remote refresh, recommendations and native download UI acceptance.
-- Image generation awaits memory admission, bounded execution and managed output handling. Speech recognition, text-to-speech, gallery and logs are visual empty states only.
+- Image generation awaits launch-time memory admission, bounded execution and managed output handling. Speech recognition, text-to-speech, gallery and logs are visual empty states only.
 - OpenVINO, Vulkan, stable-diffusion.cpp, whisper.cpp, and Kokoro runtime adapters.
 - Real scheduler queue, durable jobs, telemetry samples, benchmark execution, and hardware-aware routing.
 - Portable data mode, diagnostics export/redaction, optional authenticated API, updater, release installer, and signing.

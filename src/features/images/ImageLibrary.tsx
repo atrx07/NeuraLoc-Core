@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Boxes, CheckCircle2, FilePlus2, LoaderCircle, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, Boxes, CheckCircle2, FilePlus2, LoaderCircle, MemoryStick, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { ImageFitForm } from "./ImageFitForm";
 import { bridge } from "../../services/bridge";
 import type { ImageCheckpoint } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
@@ -9,6 +10,7 @@ const labels = { ready: "Header checked", missing: "Missing", invalid: "Invalid"
 export function ImageLibrary() {
   const [models, setModels] = useState<ImageCheckpoint[]>([]);
   const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>("loading");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -26,6 +28,7 @@ export function ImageLibrary() {
   async function change(action: "import" | "recheck" | "remove" | "refresh", model?: ImageCheckpoint) {
     if (busy) return;
     setBusy(model?.id ?? action);
+    setExpanded(null);
     setNotice(null);
     setError(null);
     try {
@@ -89,6 +92,11 @@ export function ImageLibrary() {
               <span>{formatBytes(model.sizeBytes)} / {model.tensorCount.toLocaleString()} tensors</span></div>
             <span className={`model-state ${model.verificationState}`}>{labels[model.verificationState]}</span>
             <div className="row-actions">
+              <button type="button" className="icon-button" disabled={!!busy || model.verificationState !== "ready"}
+                title="Check CPU fit" aria-label={`Check CPU fit for ${model.displayName}`} aria-expanded={expanded === model.id}
+                onClick={() => setExpanded(expanded === model.id ? null : model.id)}>
+                <MemoryStick size={16} />
+              </button>
               <button type="button" className="icon-button" disabled={!!busy} title="Recheck header" aria-label={`Recheck ${model.displayName}`} onClick={() => void change("recheck", model)}>
                 {busy === model.id ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
               </button>
@@ -97,11 +105,12 @@ export function ImageLibrary() {
               </button>
             </div>
             {model.verificationError && <small role="alert">{model.verificationError}</small>}
+            {expanded === model.id && <ImageFitForm model={model} />}
           </li>)}
         </ul>
         {!matches.length && <div className="empty-state"><h2>No matching checkpoints</h2>
           <button type="button" className="secondary-button" onClick={() => setQuery("")}>Clear search</button></div>}
-        <p className="checkpoint-note">Header checks only. Image generation is not available yet.</p>
+        <p className="checkpoint-note">Header and memory checks only. Image generation is not available yet.</p>
       </>}
   </section>;
 }

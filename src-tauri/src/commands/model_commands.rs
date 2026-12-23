@@ -8,8 +8,8 @@ use crate::{
     app_state::AppState,
     errors::{AppError, IpcError},
     models::{
-        ImageCheckpoint, ImportModelOutcome, ImportModelRequest, ModelFitEstimate, ModelIdRequest,
-        ModelRecord, ModelScanSummary, ScanModelFolderRequest,
+        ImageCheckpoint, ImagePreflight, ImageRequest, ImportModelOutcome, ImportModelRequest,
+        ModelFitEstimate, ModelIdRequest, ModelRecord, ModelScanSummary, ScanModelFolderRequest,
     },
 };
 
@@ -61,6 +61,18 @@ pub fn list_image_checkpoints(
     state: State<'_, AppState>,
 ) -> Result<Vec<ImageCheckpoint>, IpcError> {
     state.models.list_images().map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn preflight_image(
+    state: State<'_, AppState>,
+    request: ImageRequest,
+) -> Result<ImagePreflight, IpcError> {
+    let models = Arc::clone(&state.models);
+    tauri::async_runtime::spawn_blocking(move || models.preflight_image(&request))
+        .await
+        .map_err(task_error)?
+        .map_err(Into::into)
 }
 
 #[tauri::command]

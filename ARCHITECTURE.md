@@ -311,6 +311,7 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `update_settings` | typed patch | validated settings |
 | `list_models` | none | language model summaries only |
 | `list_image_checkpoints` | none | image checkpoint summaries |
+| `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` CPU fit and RAM components only |
 | `import_image_checkpoint` | dialog-granted safetensors path | indexed record ID |
 | `recheck_image_checkpoint` | image record ID | updates header status or marks invalid/missing |
 | `remove_image_checkpoint` | image record ID | metadata removal only |
@@ -373,6 +374,10 @@ Streaming events include a job ID and monotonically increasing sequence. The UI 
 ## Image runtime verification
 
 The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. Required flags must be declarations and the device list must identify a CPU. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
+
+## Image request preflight
+
+The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits. Preflight is independent of package installation and grants no right to launch; the future execution path must recheck the runtime, file and memory immediately before spawning.
 
 ## Image checkpoint indexing
 

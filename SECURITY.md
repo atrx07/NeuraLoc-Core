@@ -33,6 +33,8 @@ The application never loads an entire multi-gigabyte model merely to hash it. Ch
 
 Image checkpoint import is restricted to regular dialog-granted `.safetensors` files. A bounded reader checks the eight-byte prefix, at most 4 MiB of JSON, up to 16,384 tensors, unique tensor names, supported ranks, layout and declared data length. Descriptive metadata is not trusted for classification. No pickle loader, model code execution, weight allocation or image engine is involved.
 
+Image preflight accepts an indexed UUID, a nonblank prompt and optional negative text (4,096 UTF-8 bytes per field), dimensions 256-1,024 in steps of 64, 1-50 steps, guidance 1-20 and an optional seed 0-2,147,483,647. No path, batch size, backend override or extra keys are accepted. Prompts are not stored. Identity and header checks do not authenticate tensor contents.
+
 The image runtime is an optional [upstream release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1283-9c4cbc6). Preserve its MIT notice (`stable-diffusion.cpp.txt`) and third-party notices. The ZIP pin and separate installed-file fingerprint cover the entire distribution, including unused scripts and server binaries. Only the CLI is probed; no renderer-controlled executable, arguments or model paths enter these probes.
 
 ## Process policy

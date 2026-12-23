@@ -11,6 +11,10 @@ const MIN_RAM_RESERVE_BYTES: u64 = 2 * GIB;
 const KV_BYTES_PER_EMBEDDING_PER_LAYER: u64 = 4;
 const SMALLER_CONTEXT: u32 = 2_048;
 
+pub(super) fn cpu_reserve(total_bytes: u64) -> u64 {
+    (total_bytes / 10).max(MIN_RAM_RESERVE_BYTES)
+}
+
 // The pinned CPU route uses fp16 keys and values. Only use an explicit, uniform
 // attention layout; hybrid and array-valued layouts need their own estimator.
 fn kv_bytes_per_token(metadata: &GgufMetadata) -> Option<u64> {
@@ -112,7 +116,7 @@ pub(crate) fn cpu_budget(
     let runtime_overhead_bytes = (size_bytes / 10).max(512 * MIB);
     let fixed_bytes = size_bytes.saturating_add(runtime_overhead_bytes);
     let estimated_ram_bytes = fixed_bytes.saturating_add(kv_cache_bytes);
-    let reserved_ram_bytes = (memory.total_bytes / 10).max(MIN_RAM_RESERVE_BYTES);
+    let reserved_ram_bytes = cpu_reserve(memory.total_bytes);
     let policy = ResourcePolicy {
         ram_reserve_bytes: reserved_ram_bytes,
         vram_reserve_bytes: 0,

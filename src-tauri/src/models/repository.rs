@@ -66,6 +66,36 @@ impl ModelRepository {
             .ok_or_else(|| AppError::ModelNotFound(id.into()))
     }
 
+    pub fn check_image_identity(
+        &self,
+        id: &str,
+        file: &GrantedModelFile,
+        inspection: &Inspection,
+    ) -> AppResult<()> {
+        let unchanged: bool = self.database.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM models
+             WHERE id=?1 AND kind='image' AND format='safetensors' AND verification_state='ready'
+             AND path=?2 AND size_bytes=?3 AND file_identity=?4 AND modified_at_unix_ms=?5
+             AND family=?6 AND json_extract(compatibility_json,'$.tensorCount')=?7)",
+            params![
+                id,
+                file.canonical_path.to_string_lossy(),
+                file.size_bytes,
+                file.file_identity,
+                file.modified_at_unix_ms,
+                inspection.family,
+                inspection.tensor_count
+            ],
+            |row| row.get(0),
+        )?;
+        if !unchanged || file.modified_at_unix_ms == 0 {
+            return Err(AppError::Conflict(
+                "Checkpoint changed or unverified. Recheck the header first.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn image_id(&self, file: &GrantedModelFile) -> AppResult<Option<String>> {
         Ok(self
             .database

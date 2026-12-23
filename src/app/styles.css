@@ -401,13 +401,33 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .image-library .section-toolbar { flex-wrap: wrap; }
 .image-library .error-banner span, .image-library .notice-banner span { overflow-wrap: anywhere; }
 .checkpoint-list { list-style: none; margin: 0; padding: 0; }
-.checkpoint-list li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 155px 92px 74px; gap: 12px; padding: 15px 22px; border-bottom: 1px solid var(--border-soft); }
+.checkpoint-list li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 155px 92px 114px; gap: 12px; padding: 15px 22px; border-bottom: 1px solid var(--border-soft); }
 .checkpoint-list .model-primary span { user-select: text; }
 .checkpoint-list .model-state { justify-self: start; }
 .checkpoint-list small { grid-column: 1 / -1; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
 .checkpoint-facts { display: grid; gap: 5px; font-size: 11px; }
 .checkpoint-facts span, .checkpoint-note { color: var(--muted); font-size: 11px; }
 .checkpoint-note { padding: 14px 22px; }
+.checkpoint-list [aria-expanded="true"] { color: var(--accent-strong); background: var(--accent-soft); }
+.image-fit { grid-column: 1 / -1; min-width: 0; font-size: 11px; }
+.image-fit fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.image-fit legend { padding: 0; font-size: 12px; font-weight: 600; }
+.image-prompts, .image-parameters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.image-parameters { grid-template-columns: repeat(4, minmax(78px, 1fr)) minmax(122px, 1.3fr) auto; align-items: end; }
+.image-fit label { display: grid; gap: 5px; min-width: 0; color: var(--muted); }
+.image-fit input, .image-fit textarea { min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--input); color: var(--text); padding: 7px; font-size: 12px; }
+.image-fit input { height: 34px; }
+.image-fit textarea { resize: vertical; min-height: 52px; }
+.image-fit-result { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 9px 16px; color: var(--muted); }
+.image-fit-result strong { color: var(--accent-strong); }
+.image-fit-result .tight { color: var(--amber); }
+.image-fit-result .not_recommended { color: var(--danger); }
+.image-fit-result dl { width: 100%; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.image-fit-result dd { color: var(--text); margin: 3px 0 0; font-variant-numeric: tabular-nums; }
+.image-fit small { display: block; margin-top: 10px; }
+@media (max-width: 1000px) {
+  .image-parameters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 820px) {
   .checkpoint-list li { grid-template-columns: minmax(0,1fr) auto; padding-inline: 14px; }
   .checkpoint-facts { grid-area: 2 / 1; }

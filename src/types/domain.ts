@@ -89,6 +89,29 @@ export interface ImageCheckpoint {
   verificationError: string | null;
 }
 
+export interface ImageRequest {
+  modelId: string;
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  seed: number | null;
+}
+
+export interface ImagePreflight {
+  fit: ModelFitLabel;
+  confidence: "low";
+  weightBytes: number;
+  activationBytes: number;
+  workspaceBytes: number;
+  estimatedRamBytes: number;
+  reservedRamBytes: number;
+  availableRamBytes: number;
+  usableRamBytes: number;
+}
+
 export interface GgufMetadata {
   version: number;
   tensorCount: number;

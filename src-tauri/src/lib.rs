@@ -60,6 +60,7 @@ pub fn run() {
             commands::hardware_commands::refresh_hardware,
             commands::model_commands::list_models,
             commands::model_commands::list_image_checkpoints,
+            commands::model_commands::preflight_image,
             commands::model_commands::import_image_checkpoint,
             commands::model_commands::recheck_image_checkpoint,
             commands::model_commands::remove_image_checkpoint,

@@ -35,19 +35,21 @@ pub struct ImageCheckpoint {
 pub(super) struct Inspection {
     pub family: &'static str,
     pub tensor_count: u32,
+    pub expanded_bytes: u64,
 }
 
 // Reject duplicate tensor names before the parser can collapse them into a map.
 // Ignore untrusted descriptive metadata entirely; it never determines compatibility.
 struct Header;
 impl<'de> Visitor<'de> for Header {
-    type Value = (Metadata, u32);
+    type Value = (Metadata, u32, u64);
     fn expecting(&self, fmt: &mut std::fmt::Formatter) -> std::fmt::Result {
         fmt.write_str("a safetensors header")
     }
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
         let mut names = HashSet::new();
         let mut tensors = Vec::new();
+        let mut expanded_bytes = 0u64;
         while let Some(name) = map.next_key::<String>()? {
             if name.is_empty() || name.len() > 1024 || !names.insert(name.clone()) {
                 return Err(de::Error::custom("invalid or duplicate tensor name"));
@@ -63,6 +65,14 @@ impl<'de> Visitor<'de> for Header {
             if info.shape.len() > 8 || info.shape.contains(&0) {
                 return Err(de::Error::custom("unsupported tensor shape"));
             }
+            // Plan for a full float32 copy even when the stored weights are smaller.
+            let bytes = info
+                .shape
+                .iter()
+                .try_fold(4u64, |n, &d| n.checked_mul(d as u64));
+            expanded_bytes = bytes
+                .and_then(|n| expanded_bytes.checked_add(n))
+                .ok_or_else(|| de::Error::custom("expanded tensor size overflow"))?;
             tensors.push((name, info));
         }
         tensors.sort_unstable_by_key(|(_, tensor)| tensor.data_offsets);
@@ -70,6 +80,7 @@ impl<'de> Visitor<'de> for Header {
         Ok((
             Metadata::new(None, tensors).map_err(de::Error::custom)?,
             count,
+            expanded_bytes,
         ))
     }
 }
@@ -97,7 +108,8 @@ fn inspect_header(reader: &mut impl Read, size: u64) -> AppResult<Inspection> {
         return Err(invalid());
     }
     let mut json = serde_json::Deserializer::from_slice(&bytes);
-    let (metadata, tensor_count) = json.deserialize_map(Header).map_err(|_| invalid())?;
+    let (metadata, tensor_count, expanded_bytes) =
+        json.deserialize_map(Header).map_err(|_| invalid())?;
     json.end().map_err(|_| invalid())?;
     if metadata.data_len() as u64 != size - 8 - len {
         return Err(invalid());
@@ -122,6 +134,7 @@ fn inspect_header(reader: &mut impl Read, size: u64) -> AppResult<Inspection> {
     Ok(Inspection {
         family,
         tensor_count,
+        expanded_bytes,
     })
 }
 
@@ -159,6 +172,7 @@ mod tests {
             let (prefix, size) = fixture(xl);
             let model = inspect_header(&mut prefix.as_slice(), size).unwrap();
             assert_eq!(model.family, family);
+            assert_eq!(model.expanded_bytes, (size - prefix.len() as u64) * 2);
             assert_eq!(model.tensor_count, if xl { 5 } else { 4 });
             for wrong in [size - 1, size + 1] {
                 assert!(inspect_header(&mut prefix.as_slice(), wrong).is_err());

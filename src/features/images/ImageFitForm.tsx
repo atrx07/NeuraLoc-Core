@@ -1,0 +1,82 @@
+import { useState, type FormEvent } from "react";
+import { LoaderCircle, MemoryStick } from "lucide-react";
+import { bridge } from "../../services/bridge";
+import type { ImageCheckpoint, ImagePreflight } from "../../types/domain";
+import { formatBytes } from "../../utils/format";
+
+const fitLabels = {
+  excellent: "Excellent RAM headroom",
+  good: "Good RAM headroom",
+  tight: "Tight RAM headroom",
+  not_recommended: "Insufficient RAM",
+};
+
+export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
+  const [report, setReport] = useState<ImagePreflight | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const side = model.family === "SDXL base" ? 1024 : 512;
+
+  function resetReport() {
+    setReport(null);
+    setError(null);
+  }
+
+  async function check(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (checking) return;
+    const data = new FormData(event.currentTarget);
+    resetReport();
+    setChecking(true);
+    try {
+      const result = await bridge.preflightImage({
+        modelId: model.id,
+        prompt: String(data.get("prompt")),
+        negativePrompt: String(data.get("negativePrompt")),
+        width: Number(data.get("width")),
+        height: Number(data.get("height")),
+        steps: Number(data.get("steps")),
+        cfgScale: Number(data.get("cfgScale")),
+        seed: data.get("seed") === "" ? null : Number(data.get("seed")),
+      });
+      setReport(result);
+    } catch (reason) {
+      setError((reason as { message?: string })?.message ?? "Could not check CPU memory.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return <form className="image-fit" aria-label="CPU memory check" onSubmit={check} onChange={resetReport}>
+    <fieldset disabled={checking}>
+      <legend>Text to image / CPU preflight</legend>
+      <div className="image-prompts">
+        <label>Prompt<textarea name="prompt" rows={2} maxLength={4096} required /></label>
+        <label>Negative prompt<textarea name="negativePrompt" rows={2} maxLength={4096} placeholder="Optional" /></label>
+      </div>
+      <div className="image-parameters">
+        <label>Width (px)<input name="width" type="number" min={256} max={1024} step={64} defaultValue={side} required /></label>
+        <label>Height (px)<input name="height" type="number" min={256} max={1024} step={64} defaultValue={side} required /></label>
+        <label>Steps<input name="steps" type="number" min={1} max={50} defaultValue={20} required /></label>
+        <label>CFG scale<input name="cfgScale" type="number" min={1} max={20} step={0.1} defaultValue={7} required /></label>
+        <label>Seed<input name="seed" type="number" min={0} max={2147483647} placeholder="Random" /></label>
+        <button type="submit" className="secondary-button">
+          {checking ? <LoaderCircle className="spin" size={16} /> : <MemoryStick size={16} />} Check CPU fit
+        </button>
+      </div>
+    </fieldset>
+    {error && <small role="alert">{error}</small>}
+    {report && <div className="image-fit-result" role="status">
+      <strong className={report.fit}>{fitLabels[report.fit]}</strong>
+      <span>{formatBytes(report.estimatedRamBytes)} estimated / {formatBytes(report.usableRamBytes)} usable</span>
+      <span>Low confidence · 1 image</span>
+      <dl>
+        <div><dt>Weights + copy</dt><dd>{formatBytes(report.weightBytes)}</dd></div>
+        <div><dt>Activations</dt><dd>{formatBytes(report.activationBytes)}</dd></div>
+        <div><dt>Workspace</dt><dd>{formatBytes(report.workspaceBytes)}</dd></div>
+        <div><dt>Available RAM</dt><dd>{formatBytes(report.availableRamBytes)}</dd></div>
+        <div><dt>System reserve</dt><dd>{formatBytes(report.reservedRamBytes)}</dd></div>
+      </dl>
+    </div>}
+  </form>;
+}
