@@ -22,6 +22,10 @@ pub enum AppError {
     InvalidModel(String),
     #[error("Image checkpoint: {0}")]
     InvalidImage(String),
+    #[error("The saved PNG is missing.")]
+    ImageMissing,
+    #[error("This image could not be verified or read.")]
+    ImageUnavailable,
     #[error("The model record was not found: {0}")]
     ModelNotFound(String),
     #[error("The system prompt is invalid: {0}")]
@@ -87,6 +91,14 @@ impl From<AppError> for IpcError {
             AppError::InvalidImage(_) => (
                 "invalid_image_checkpoint",
                 "Choose a complete SD 1.x or SDXL base .safetensors checkpoint.",
+            ),
+            AppError::ImageMissing => (
+                "image_missing",
+                "Restore the PNG to its original location, then refresh Gallery.",
+            ),
+            AppError::ImageUnavailable => (
+                "image_unavailable",
+                "Check the saved file and restore the original PNG if it changed.",
             ),
             AppError::ModelNotFound(_) => (
                 "model_not_found",

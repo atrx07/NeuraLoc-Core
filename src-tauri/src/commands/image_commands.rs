@@ -1,5 +1,12 @@
-use crate::{app_state::AppState, errors::IpcError, images::ImageStatus, models::ImageRequest};
+use crate::{
+    app_state::AppState,
+    errors::{AppError, IpcError},
+    images::{ImagePage, ImageStatus},
+    models::ImageRequest,
+};
 use tauri::State;
+
+static PREVIEW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[tauri::command]
 pub fn start_image_generation(
@@ -20,13 +27,34 @@ pub fn cancel_image_generation(state: State<'_, AppState>, job_id: uuid::Uuid) -
 }
 
 #[tauri::command]
-pub fn get_image_preview(
+pub async fn list_image_outputs(
+    state: State<'_, AppState>,
+    page: u32,
+) -> Result<ImagePage, IpcError> {
+    let images = state.images.clone();
+    tauri::async_runtime::spawn_blocking(move || images.list(page))
+        .await
+        .map_err(|_| AppError::Operation("Could not read Gallery.".into()))?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn get_image_preview(
     state: State<'_, AppState>,
     job_id: uuid::Uuid,
+    thumbnail: Option<bool>,
 ) -> Result<tauri::ipc::Response, IpcError> {
-    state
-        .images
-        .preview(job_id)
-        .map(tauri::ipc::Response::new)
-        .map_err(Into::into)
+    let images = state.images.clone();
+    let slot = PREVIEW_SLOTS
+        .acquire()
+        .await
+        .map_err(|_| AppError::ImageUnavailable)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
+        images.preview(job_id, thumbnail.unwrap_or(false))
+    })
+    .await
+    .map_err(|_| AppError::ImageUnavailable)?
+    .map(tauri::ipc::Response::new)
+    .map_err(Into::into)
 }

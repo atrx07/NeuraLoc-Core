@@ -54,25 +54,44 @@ impl ImageRequest {
                 return Err(invalid("Each prompt must be at most 4,096 UTF-8 bytes without unsupported control characters."));
             }
         }
-        if [self.width, self.height]
-            .iter()
-            .any(|&n| !(256..=1024).contains(&n) || n % 64 != 0)
-        {
-            return Err(invalid(
-                "Use dimensions from 256 to 1,024 pixels in multiples of 64.",
-            ));
-        }
-        if !(1..=50).contains(&self.steps) || !(1.0..=20.0).contains(&self.cfg_scale) {
-            return Err(invalid("Use 1-50 steps and a guidance scale from 1 to 20."));
-        }
-        if self.seed.is_some_and(|n| n > i32::MAX as u32) {
-            return Err(invalid(
-                "Use a seed from 0 to 2147483647 or leave it blank.",
-            ));
-        }
-        Ok(())
+        validate_parameters(
+            self.width,
+            self.height,
+            self.steps,
+            self.cfg_scale,
+            self.seed,
+        )
     }
+}
 
+pub(crate) fn validate_parameters(
+    width: u32,
+    height: u32,
+    steps: u32,
+    cfg_scale: f64,
+    seed: Option<u32>,
+) -> AppResult<()> {
+    let invalid = |s: &str| AppError::InvalidSetting(s.into());
+    if [width, height]
+        .iter()
+        .any(|&n| !(256..=1024).contains(&n) || n % 64 != 0)
+    {
+        return Err(invalid(
+            "Use dimensions from 256 to 1,024 pixels in multiples of 64.",
+        ));
+    }
+    if !(1..=50).contains(&steps) || !(1.0..=20.0).contains(&cfg_scale) {
+        return Err(invalid("Use 1-50 steps and a guidance scale from 1 to 20."));
+    }
+    if seed.is_some_and(|n| n > i32::MAX as u32) {
+        return Err(invalid(
+            "Use a seed from 0 to 2147483647 or leave it blank.",
+        ));
+    }
+    Ok(())
+}
+
+impl ImageRequest {
     pub(super) fn estimate(
         &self,
         model: &Inspection,

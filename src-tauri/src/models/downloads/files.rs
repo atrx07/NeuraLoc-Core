@@ -106,27 +106,7 @@ pub(super) fn writer(path: &Path, new: bool) -> AppResult<File> {
     }
     let file = options.open(path)?;
     reject_reparse_point(&file.metadata()?)?;
-    #[cfg(windows)]
-    let links = {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        };
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // Query the open handle, not the name, before allowing writes to an existing partial.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        info.nNumberOfLinks
-    };
-    #[cfg(unix)]
-    let links = std::os::unix::fs::MetadataExt::nlink(&file.metadata()?);
-    #[cfg(any(windows, unix))]
-    if links != 1 {
-        return Err(AppError::InvalidPath(
-            "Refusing to write a linked partial.".into(),
-        ));
-    }
+    crate::storage::require_single_link(&file)?;
     Ok(file)
 }
 

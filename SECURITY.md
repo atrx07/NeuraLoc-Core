@@ -37,6 +37,8 @@ Image preflight accepts an indexed UUID, a nonblank prompt and optional negative
 
 Generation uses a fresh app-owned staging directory with temporary positive and negative prompt files. The CLI receives fixed filenames and typed parameters, not prompt text on the command line. Generation stdout/stderr are discarded. Normal completion, errors and cancellation remove staging files; an abrupt crash may leave temporary files, including prompt text. Only single 8-bit RGB/RGBA PNGs up to 8 MiB with the exact requested dimensions are decoded and re-encoded without ancillary metadata. The app never accepts renderer-supplied output paths.
 
+Gallery accepts a page number or a job UUID and preview size flag. Rust verifies the image kind, source job, saved settings and exact expected `outputs/images/<uuid>.png` path. It constructs the read path from app data and the UUID. Linked files, reparse points, oversized files and mismatched dimensions fail closed. Each preview passes the same decode and metadata-stripping checks as a new image. These checks cannot authenticate a replacement PNG of the same size. Settings reuse starts no process and restores neither prompt.
+
 The image runtime is an optional [upstream release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1283-9c4cbc6). Preserve its MIT notice (`stable-diffusion.cpp.txt`) and third-party notices. The ZIP pin and separate installed-file fingerprint cover the entire distribution, including unused scripts and server binaries. Only the CLI is probed; no renderer-controlled executable, arguments or model paths enter these probes.
 
 ## Process policy

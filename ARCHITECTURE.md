@@ -387,7 +387,13 @@ The model service validates a single-image request, resolves its ID in the image
 
 ImageJobs owns one in-memory job. Rust reserves the CPU runtime operation while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. The CPU route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Progress is phase-based, not an invented percentage. Cancellation targets the exact ID through preparation and running; saving is the commit boundary.
 
-The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The outputs row holds a job ID, generation parameters, model name/ID and package ID, not the prompt. A failed insert removes the published file. The latest preview is served from memory by job ID. No job replay or persistent Gallery browser yet.
+The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The image repository inserts the job ID, generation parameters, model name/ID and package ID into `outputs`. It excludes both prompts. A failed insert removes the published file.
+
+### Gallery
+
+`list_image_outputs` reads image records in pages of 12 ordered by descending creation time and ID. It returns typed metadata and leaves PNG reads to `get_image_preview`. Both the latest job and Gallery resolve previews from SQLite by UUID, independently of the active job and model library. Missing or unreadable files retain their records.
+
+Two background workers at most decode previews concurrently. They check the saved dimensions and re-encode the pixels for binary IPC. Thumbnail requests average 2 × 2 or 4 × 4 blocks in place, preserving aspect ratio and limiting the longer side to 256 pixels. No thumbnail files are written. The renderer releases blob URLs on navigation. Settings reuse opens an editable form for the original ready model and requires a new prompt and CPU preflight.
 
 ## Image checkpoint indexing
 

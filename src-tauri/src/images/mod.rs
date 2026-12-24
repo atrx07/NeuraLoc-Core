@@ -1,4 +1,6 @@
 mod output;
+mod repository;
+pub use repository::ImagePage;
 #[cfg(test)]
 mod tests;
 
@@ -56,7 +58,6 @@ pub struct ImageStatus {
 struct Job {
     status: ImageStatus,
     started: Instant,
-    preview: Option<Vec<u8>>,
 }
 
 pub struct ImageJobs {
@@ -99,13 +100,20 @@ impl ImageJobs {
         Some(status)
     }
 
-    pub fn preview(&self, id: Uuid) -> AppResult<Vec<u8>> {
-        self.current
-            .lock()
-            .as_ref()
-            .filter(|job| job.status.id == id)
-            .and_then(|job| job.preview.clone())
-            .ok_or_else(|| AppError::Operation("This preview is no longer available.".into()))
+    pub fn list(&self, page: u32) -> AppResult<ImagePage> {
+        repository::list(&self.database, &self.data, page)
+    }
+
+    pub fn preview(&self, id: Uuid, thumbnail: bool) -> AppResult<Vec<u8>> {
+        let saved = repository::get(&self.database, &self.data, id)?;
+        let parameters = saved.parameters.ok_or(AppError::ImageUnavailable)?;
+        output::preview(
+            &self.data,
+            id,
+            parameters.width,
+            parameters.height,
+            thumbnail,
+        )
     }
 
     pub fn cancel(&self, id: Uuid) -> bool {
@@ -169,7 +177,6 @@ impl ImageJobs {
         *current = Some(Job {
             status: status.clone(),
             started: Instant::now(),
-            preview: None,
         });
         Ok(status)
     }
@@ -185,14 +192,13 @@ impl ImageJobs {
         Ok(status)
     }
 
-    fn finish(&self, result: AppResult<(String, Vec<u8>)>) {
+    fn finish(&self, result: AppResult<String>) {
         let mut current = self.current.lock();
         let job = current.as_mut().expect("active image job");
         job.status.elapsed_seconds = job.started.elapsed().as_secs();
         job.status.phase = match result {
-            Ok((path, png)) => {
+            Ok(path) => {
                 job.status.path = Some(path);
-                job.preview = Some(png);
                 Phase::Completed
             }
             Err(_) if job.status.phase == Phase::Cancelling => Phase::Cancelled,
@@ -203,11 +209,7 @@ impl ImageJobs {
         };
     }
 
-    async fn run(
-        &self,
-        status: ImageStatus,
-        request: ImageRequest,
-    ) -> AppResult<(String, Vec<u8>)> {
+    async fn run(&self, status: ImageStatus, request: ImageRequest) -> AppResult<String> {
         let _cpu = self.engines.reserve_image_cpu().await?;
         let (_package, exe) = self.packages.acquire_image().await?;
         self.advance(Phase::Preparing)?;
@@ -227,17 +229,11 @@ impl ImageJobs {
             .await?;
         self.wait(&process, Duration::from_secs(30 * 60)).await?;
         self.advance(Phase::Saving)?;
-        let metadata = serde_json::json!({
-            "modelId":request.model_id, "modelName":file.display_name, "packageId":SD_CPU_PACKAGE_ID,
-            "width":request.width, "height":request.height, "steps":request.steps,
-            "seed":status.seed, "cfgScale":request.cfg_scale, "sampler":"euler", "backend":"cpu"
-        });
+        let parameters = repository::ImageParameters::new(&request, file.display_name, status.seed);
         let db = Arc::clone(&self.database);
-        tokio::task::spawn_blocking(move || {
-            stage.publish(&db, request.width, request.height, &metadata.to_string())
-        })
-        .await
-        .map_err(|_| AppError::Operation("Image validation stopped.".into()))?
+        tokio::task::spawn_blocking(move || stage.publish(&db, &parameters))
+            .await
+            .map_err(|_| AppError::Operation("Image validation stopped.".into()))?
     }
 
     async fn wait(&self, process: &str, limit: Duration) -> AppResult<()> {

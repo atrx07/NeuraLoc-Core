@@ -65,6 +65,7 @@ pub fn run() {
             commands::image_commands::start_image_generation,
             commands::image_commands::get_image_job,
             commands::image_commands::cancel_image_generation,
+            commands::image_commands::list_image_outputs,
             commands::image_commands::get_image_preview,
             commands::model_commands::import_image_checkpoint,
             commands::model_commands::recheck_image_checkpoint,

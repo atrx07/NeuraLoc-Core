@@ -1,12 +1,13 @@
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
+use super::repository::{self, ImageParameters};
 use crate::{
     errors::{AppError, AppResult},
-    storage::Database,
+    storage::{require_single_link, Database},
 };
 
 const MAX_PNG: u64 = 8 * 1024 * 1024;
@@ -19,8 +20,13 @@ pub(super) struct Stage {
 
 fn reject_link(path: &Path) -> AppResult<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
+    check_metadata(&meta)?;
+    Ok(meta)
+}
+
+fn check_metadata(meta: &fs::Metadata) -> AppResult<()> {
     #[cfg(windows)]
-    let reparse = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    let reparse = std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x400 != 0;
     #[cfg(not(windows))]
     let reparse = false;
     if meta.is_symlink() || reparse {
@@ -28,14 +34,64 @@ fn reject_link(path: &Path) -> AppResult<fs::Metadata> {
             "Linked image output paths are not supported.".into(),
         ));
     }
-    Ok(meta)
+    Ok(())
+}
+
+fn output_root(data: &Path) -> AppResult<PathBuf> {
+    let root = data.join("outputs").join("images");
+    reject_link(data)?;
+    reject_link(&data.join("outputs"))?;
+    reject_link(&root)?;
+    Ok(root)
+}
+
+fn read_png(path: &Path) -> AppResult<Vec<u8>> {
+    if !reject_link(path)?.is_file() {
+        return Err(invalid());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let info = file.metadata()?;
+    check_metadata(&info)?;
+    require_single_link(&file)?;
+    if !info.is_file() || info.len() > MAX_PNG {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PNG + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub(super) fn preview(
+    data: &Path,
+    id: uuid::Uuid,
+    width: u32,
+    height: u32,
+    thumbnail: bool,
+) -> AppResult<Vec<u8>> {
+    let bytes = output_root(data)
+        .and_then(|root| read_png(&root.join(format!("{id}.png"))))
+        .map_err(|error| match error {
+            AppError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => AppError::ImageMissing,
+            _ => AppError::ImageUnavailable,
+        })?;
+    clean_png(&bytes, width, height, thumbnail).map_err(|_| AppError::ImageUnavailable)
 }
 
 impl Stage {
     pub fn new(data: &Path, id: uuid::Uuid) -> AppResult<Self> {
-        let root = data.join("outputs").join("images");
-        reject_link(&data.join("outputs"))?;
-        reject_link(&root)?;
+        let root = output_root(data)?;
         let directory = root.join(format!(".pending-{id}"));
         fs::create_dir(&directory)?;
         Ok(Self {
@@ -52,23 +108,11 @@ impl Stage {
         Ok(())
     }
 
-    pub fn publish(
-        &self,
-        db: &Database,
-        width: u32,
-        height: u32,
-        metadata: &str,
-    ) -> AppResult<(String, Vec<u8>)> {
+    pub fn publish(&self, db: &Database, parameters: &ImageParameters) -> AppResult<String> {
         reject_link(&self.root)?;
         reject_link(&self.directory)?;
-        let raw = self.directory.join("result.png");
-        let info = reject_link(&raw)?;
-        if !info.is_file() || info.len() > MAX_PNG {
-            return Err(invalid());
-        }
-        let mut bytes = Vec::new();
-        File::open(raw)?.take(MAX_PNG + 1).read_to_end(&mut bytes)?;
-        let png = clean_png(&bytes, width, height)?;
+        let bytes = read_png(&self.directory.join("result.png"))?;
+        let png = clean_png(&bytes, parameters.width, parameters.height, false)?;
         let temporary = self.directory.join("checked.png");
         let mut file = File::create_new(&temporary)?;
         file.write_all(&png)?;
@@ -80,16 +124,16 @@ impl Stage {
             .to_str()
             .ok_or_else(|| AppError::InvalidPath("Invalid output directory.".into()))?;
         // Publish without overwriting an existing result, even on a name collision.
-        fs::hard_link(temporary, &path)?;
-        if let Err(error) = db.connection().execute(
-            "INSERT INTO outputs(id, kind, file_path, source_job_id, metadata_json, created_at)
-             VALUES (?1,'image',?2,?1,?3,?4)",
-            rusqlite::params![id, path_text, metadata, chrono::Utc::now().to_rfc3339()],
-        ) {
+        fs::hard_link(&temporary, &path)?;
+        // Readers require a single link as soon as the row becomes visible.
+        if let Err(error) = fs::remove_file(temporary)
+            .map_err(AppError::from)
+            .and_then(|_| repository::insert(db, self.id, path_text, parameters))
+        {
             let _ = fs::remove_file(path);
-            return Err(error.into());
+            return Err(error);
         }
-        Ok((path_text.to_owned(), png))
+        Ok(path_text.to_owned())
     }
 }
 
@@ -110,8 +154,12 @@ fn invalid() -> AppError {
 }
 
 // Decode only bounded pixels, then encode afresh to strip CLI text and ancillary data.
-fn clean_png(bytes: &[u8], width: u32, height: u32) -> AppResult<Vec<u8>> {
-    if bytes.len() as u64 > MAX_PNG || width > 1024 || height > 1024 {
+fn clean_png(bytes: &[u8], width: u32, height: u32, thumbnail: bool) -> AppResult<Vec<u8>> {
+    if bytes.len() as u64 > MAX_PNG
+        || width > 1024
+        || height > 1024
+        || (thumbnail && (!width.is_multiple_of(4) || !height.is_multiple_of(4)))
+    {
         return Err(invalid());
     }
     let mut decoder = png::Decoder::new(bytes);
@@ -133,6 +181,11 @@ fn clean_png(bytes: &[u8], width: u32, height: u32) -> AppResult<Vec<u8>> {
     let mut pixels = vec![0; reader.output_buffer_size()];
     reader.next_frame(&mut pixels).map_err(|_| invalid())?;
     reader.finish().map_err(|_| invalid())?;
+    let (width, height) = if thumbnail {
+        reduce(&mut pixels, width, height, color.samples())
+    } else {
+        (width, height)
+    };
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, width, height);
     encoder.set_color(color);
@@ -141,6 +194,33 @@ fn clean_png(bytes: &[u8], width: u32, height: u32) -> AppResult<Vec<u8>> {
     writer.write_image_data(&pixels).map_err(|_| invalid())?;
     writer.finish().map_err(|_| invalid())?;
     Ok(output)
+}
+
+// All admitted dimensions are multiples of 64. Average 2x2 or 4x4 blocks in place
+// to preserve the aspect ratio while bounding the longer edge at 256 pixels.
+fn reduce(pixels: &mut Vec<u8>, width: u32, height: u32, channels: usize) -> (u32, u32) {
+    let factor = if width.max(height) > 512 { 4 } else { 2 };
+    let (w, h) = (width as usize, height as usize);
+    let mut dest = 0;
+    for y in (0..h).step_by(factor) {
+        for x in (0..w).step_by(factor) {
+            let mut sum = [0u32; 4];
+            for dy in 0..factor {
+                let first = ((y + dy) * w + x) * channels;
+                for pixel in pixels[first..first + factor * channels].chunks_exact(channels) {
+                    for (total, value) in sum.iter_mut().zip(pixel) {
+                        *total += u32::from(*value);
+                    }
+                }
+            }
+            for total in &sum[..channels] {
+                pixels[dest] = (total / (factor * factor) as u32) as u8;
+                dest += 1;
+            }
+        }
+    }
+    pixels.truncate(dest);
+    (width / factor as u32, height / factor as u32)
 }
 
 #[cfg(test)]
@@ -162,13 +242,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thumbnails_preserve_aspect_ratio_and_average_rgba_blocks() {
+        let mut pixels = [0, 20, 40, 255, 200, 60, 80, 255].repeat(1024 * 320 / 2);
+        assert_eq!(reduce(&mut pixels, 1024, 320, 4), (256, 80));
+        assert_eq!(pixels, [100, 40, 60, 255].repeat(256 * 80));
+    }
+
+    #[test]
     fn bounds_decoding_and_discards_metadata() {
         let bytes = fixture();
-        let clean = clean_png(&bytes, 256, 256).unwrap();
+        let clean = clean_png(&bytes, 256, 256, false).unwrap();
         assert!(!String::from_utf8_lossy(&clean).contains("private-text"));
-        assert!(clean_png(&bytes, 512, 256).is_err());
-        assert!(clean_png(&bytes[..bytes.len() - 12], 256, 256).is_err());
-        assert!(clean_png(&[0; 32], 256, 256).is_err());
-        assert!(clean_png(&vec![0; MAX_PNG as usize + 1], 256, 256).is_err());
+        assert!(clean_png(&bytes, 512, 256, true).is_err());
+        assert!(clean_png(&bytes[..bytes.len() - 12], 256, 256, false).is_err());
+        assert!(clean_png(&[0; 32], 256, 256, false).is_err());
+        assert!(clean_png(&vec![0; MAX_PNG as usize + 1], 256, 256, true).is_err());
     }
 }
