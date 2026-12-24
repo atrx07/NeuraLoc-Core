@@ -28,13 +28,15 @@ describe("Gallery", () => {
     ]);
   });
 
-  it("passes the original model and zero seed to Image Studio once without starting a job", () => {
+  it("reuses the model and zero seed once without carrying over a previous memory report", () => {
     const preset: ImageParameters = {
       modelId: "original", modelName: "SD 1.5", width: 512, height: 768, steps: 8,
       seed: 0, cfgScale: 6.5, packageId: "test", sampler: "euler", backend: "cpu",
     };
-    useAppStore.getState().reuseImageSettings(preset);
+    const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30 };
+    useAppStore.getState().reuseImageSettings({ ...preset, memory });
     expect(useAppStore.getState()).toMatchObject({ activeView: "images", imagePreset: preset, imageJob: null });
+    expect(useAppStore.getState().imagePreset).not.toHaveProperty("memory");
     useAppStore.getState().setActiveView("gallery");
     useAppStore.getState().setActiveView("images");
     expect(useAppStore.getState().imagePreset).toBeNull();

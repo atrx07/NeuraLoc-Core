@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, ImageOff, ImagePlus, Images, 
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageOutput, ImagePage } from "../../types/domain";
+import { formatBytes } from "../../utils/format";
 import { ImagePreview } from "../images/ImagePreview";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -59,6 +60,10 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
           <div><dt>CFG scale</dt><dd>{p.cfgScale}</dd></div>
           <div><dt>Sampler</dt><dd>{p.sampler}</dd></div>
           <div><dt>Backend</dt><dd>{p.backend.toUpperCase()}</dd></div>
+          {p.memory && <>
+            <div><dt>Estimated RAM</dt><dd>{formatBytes(p.memory.estimatedRamBytes)}</dd></div>
+            <div><dt>Peak working set</dt><dd>{formatBytes(p.memory.peakWorkingSetBytes)}</dd></div>
+          </>}
           <div><dt>Runtime</dt><dd>{p.packageId}</dd></div>
         </dl>
       </> : <p>The saved settings could not be verified.</p>}

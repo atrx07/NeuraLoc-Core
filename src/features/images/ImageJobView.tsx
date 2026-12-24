@@ -3,6 +3,7 @@ import { Images, LoaderCircle, Square } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { imageRunning, useAppStore } from "../../stores/app-store";
 import type { ImageJob } from "../../types/domain";
+import { formatBytes } from "../../utils/format";
 import { ImagePreview } from "./ImagePreview";
 
 const labels = {
@@ -69,6 +70,10 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
         </button>}
     </div>
     {job.phase === "running" && job.sampling && <SamplingProgress {...job.sampling} />}
+    {job.memory && <p>
+      Estimated RAM {formatBytes(job.memory.estimatedRamBytes)}
+      {" · "}Peak working set {job.memory.peakWorkingSetBytes === null ? "unavailable" : formatBytes(job.memory.peakWorkingSetBytes)}
+    </p>}
     {(job.error || error) && <p role="alert">{job.error || error}</p>}
     {job.phase === "completed" && <ImagePreview id={job.id} />}
     {job.path && <p className="image-path">{job.path}</p>}

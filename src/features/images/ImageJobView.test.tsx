@@ -6,7 +6,7 @@ import { ImageJobView } from "./ImageJobView";
 const job: ImageJob = {
   id: "test-job", modelId: "test-model", phase: "running", elapsedSeconds: 92,
   sampling: { completed: 3, total: 8, etaSeconds: 125 },
-  seed: 42, path: null, error: null,
+  seed: 42, path: null, error: null, memory: null,
 };
 
 function render(changes: Partial<ImageJob> = {}) {
@@ -14,6 +14,19 @@ function render(changes: Partial<ImageJob> = {}) {
 }
 
 describe("Image job progress", () => {
+  it("shows the launch estimate and the observed process peak during and after a job", () => {
+    const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30 };
+    for (const phase of ["running", "completed", "cancelled", "failed"] as const) {
+      expect(render({ phase, memory })).toContain("Estimated RAM 8.0 GB · Peak working set 5.0 GB");
+    }
+  });
+
+  it("distinguishes an unavailable reading from a job that has not launched", () => {
+    expect(render({ phase: "preparing" })).not.toContain("Estimated RAM");
+    const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: null };
+    expect(render({ memory })).toContain("Estimated RAM 8.0 GB · Peak working set unavailable");
+  });
+
   it("shows the runtime sampling count, estimate and elapsed time", () => {
     const html = render();
     expect(html).toContain("1m 32s · Seed 42");

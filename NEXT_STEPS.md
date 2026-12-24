@@ -215,7 +215,7 @@ Implemented: bounded single-image preflight in Images. Rust checks request limit
 
 Implemented: single-job CPU generation, fresh package/checkpoint and RAM checks, stage, elapsed time, reported sampling steps and optional sampling time estimate, cancellation, validated PNG publishing and persistent preview by job ID. Real-model acceptance remains pending.
 
-Gallery now browses saved images across restarts, shows per-file errors and bounded thumbnails, and reuses saved settings with a fresh prompt and memory check. The opt-in SD 1.x smoke test in `DEVELOPMENT.md` measures the sampled peak working set and checks cancellation and reopening.
+Gallery now browses saved images across restarts, shows per-file errors and bounded thumbnails, and reuses saved settings with a fresh prompt and memory check. Image Studio and Gallery show the launch estimate and the Windows peak working set when available. The opt-in SD 1.x smoke test in `DEVELOPMENT.md` checks the saved readings, cancellation and reopening.
 
 Run the smoke test when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Check real CLI step reporting with the opt-in test. SDXL validation and accelerated routes remain pending.
 

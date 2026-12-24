@@ -121,6 +121,8 @@ In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Cho
 4. Switch to Hardware and back. The job shows its stage and elapsed time. As the CPU runtime reports sampling steps, the bar shows the completed count and an estimate of sampling time left when available. PNG processing and saving follow the last step.
 5. Wait for **Image saved** and check the preview and saved path. Run again and use **Stop generation** before saving to check cancellation.
 
+After launch, compare **Estimated RAM** with **Peak working set** in Image Studio or Gallery. The first value comes from the launch check. The second is the highest resident memory Windows reported for the image process. If the reading is unavailable, generation can still finish. Older images may have neither value.
+
 The CPU runtime generates one image at a time. The fixture and simulated UI flows passed. A real SD checkpoint run is still pending. See [Development](DEVELOPMENT.md) for the opt-in local test.
 
 ### Browse saved images

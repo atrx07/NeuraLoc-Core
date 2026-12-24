@@ -89,12 +89,18 @@ export interface ImageCheckpoint {
   verificationError: string | null;
 }
 
+export interface ImageMemory {
+  estimatedRamBytes: number;
+  peakWorkingSetBytes: number | null;
+}
+
 export interface ImageJob {
   id: string;
   modelId: string;
   phase: "preparing" | "running" | "cancelling" | "saving" | "completed" | "cancelled" | "failed";
   elapsedSeconds: number;
   sampling: { completed: number; total: number; etaSeconds: number | null } | null;
+  memory: ImageMemory | null;
   seed: number;
   path: string | null;
   error: string | null;
@@ -112,6 +118,7 @@ export interface ImageRequest {
 }
 
 export interface ImageParameters extends Omit<ImageRequest, "prompt" | "negativePrompt" | "seed"> {
+  memory?: ImageMemory;
   modelName: string;
   packageId: string;
   sampler: string;

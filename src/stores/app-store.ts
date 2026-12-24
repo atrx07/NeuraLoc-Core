@@ -7,7 +7,7 @@ export function imageRunning(job: ImageJob | null) {
 
 interface AppStore {
   imageJob: ImageJob | null;
-  imagePreset: ImageParameters | null;
+  imagePreset: Omit<ImageParameters, "memory"> | null;
   reuseImageSettings: (parameters: ImageParameters) => void;
   activeView: NavigationId;
   sidebarCollapsed: boolean;
@@ -24,7 +24,7 @@ interface AppStore {
 export const useAppStore = create<AppStore>((set) => ({
   imageJob: null,
   imagePreset: null,
-  reuseImageSettings: (imagePreset) => set({ activeView: "images", imagePreset }),
+  reuseImageSettings: ({ memory: _memory, ...imagePreset }) => set({ activeView: "images", imagePreset }),
   activeView: "chat",
   sidebarCollapsed: false,
   theme: "dark",
