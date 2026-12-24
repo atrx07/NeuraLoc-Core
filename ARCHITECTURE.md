@@ -377,7 +377,7 @@ Streaming events include a job ID and monotonically increasing sequence. The UI 
 
 ## Image runtime verification
 
-The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. Required flags must be declarations and the device list must identify a CPU. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
+The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. The CLI must declare the required flags, including `--prompt-file` and `--negative-prompt-file`, and list a CPU device. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
 
 ## Image request preflight
 

@@ -15,6 +15,8 @@ const REQUIRED: &[&str] = &[
     "--model",
     "--prompt",
     "--negative-prompt",
+    "--prompt-file",
+    "--negative-prompt-file",
     "--output",
     "--width",
     "--height",
@@ -133,6 +135,11 @@ mod tests {
         lines[1] = "[stdout]   -m, --model <string>".into();
         validate_help(&lines, "9c4cbc6").unwrap();
         assert!(validate_help(&lines, "9c4cbc").is_err());
+        for flag in ["--prompt-file", "--negative-prompt-file"] {
+            let mut inline_only = lines.clone();
+            inline_only.retain(|line| !line.contains(flag));
+            assert!(validate_help(&inline_only, "9c4cbc6").is_err());
+        }
         lines[1] = "[stdout]   --model-dir <string> path to --model".into();
         assert!(validate_help(&lines, "9c4cbc6").is_err());
     }
