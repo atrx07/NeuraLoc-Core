@@ -313,7 +313,7 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `list_image_checkpoints` | none | image checkpoint summaries |
 | `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` CPU fit and RAM components only |
 | `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
-| `get_image_job` | none | latest status, including stage and elapsed seconds, or null |
+| `get_image_job` | none | latest status with stage, elapsed seconds and optional sampling progress, or null |
 | `cancel_image_generation` | job UUID | whether cancellation was accepted |
 | `get_image_preview` | last successful current job UUID | validated PNG bytes |
 | `import_image_checkpoint` | dialog-granted safetensors path | indexed record ID |
@@ -385,7 +385,9 @@ The model service validates a single-image request, resolves its ID in the image
 
 ### Managed image execution
 
-ImageJobs owns one in-memory job. Rust reserves the CPU runtime operation while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. The CPU route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Progress is phase-based, not an invented percentage. Cancellation targets the exact ID through preparation and running; saving is the commit boundary.
+ImageJobs owns one in-memory job. Rust reserves the CPU runtime operation while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. The CPU route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Cancellation targets the exact ID through preparation and running. Saving is the commit boundary.
+
+The progress decoder reads the [pinned CLI's console format](https://github.com/leejet/stable-diffusion.cpp/blob/master-1283-9c4cbc6/src/core/console_output.cpp). It accepts only increasing sampling counts for the running job and the requested total. `sampling` stays null until a complete frame arrives. It then carries `completed`, `total` and optional `etaSeconds` for sampling only. The last step leaves decoding, validation and PNG publication outstanding. Only successful publication marks a job complete.
 
 The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The image repository inserts the job ID, generation parameters, model name/ID and package ID into `outputs`. It excludes both prompts. A failed insert removes the published file.
 

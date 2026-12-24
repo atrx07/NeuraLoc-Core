@@ -119,6 +119,10 @@ async fn generates_and_cancels_local_sd1() {
                     assert!(jobs.preview(id, false).is_err());
                 } else {
                     assert!(status.phase == Phase::Completed && peak > 0);
+                    assert_eq!(
+                        status.sampling.map(|s| (s.completed, s.total)),
+                        Some((8, 8))
+                    );
                     assert!(jobs.preview(id, false).is_ok());
                 }
                 assert_eq!(jobs.list(0).unwrap().total, 1);
@@ -277,6 +281,9 @@ fn image_child() {
     }
     let prompt = fs::read_to_string("prompt.txt").unwrap();
     println!("{prompt}");
+    eprintln!("private diagnostics {prompt}");
+    print!("\r  |==================================================| 1/1 -   1.25s/it\x1b[K");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
     if prompt == "wait" {
         std::thread::sleep(Duration::from_secs(20));
     }
@@ -323,6 +330,7 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                             "--nocapture".into(),
                         ],
                         &path,
+                        jobs.progress_reader(status.id, request.steps),
                     )
                     .await
                     .unwrap();
@@ -339,6 +347,10 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                 assert!(jobs.processes.logs(&pid).await.is_empty());
                 if mode == "success" {
                     result.unwrap();
+                    let snapshot = serde_json::to_value(jobs.status().unwrap()).unwrap();
+                    assert_eq!(snapshot["sampling"]["completed"], 1);
+                    assert_eq!(snapshot["sampling"]["total"], 1);
+                    assert!(!snapshot.to_string().contains("private"));
                     jobs.advance(Phase::Saving).unwrap();
                     assert!(!jobs.cancel(status.id));
                     let params =
@@ -380,4 +392,36 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
             assert!(!jobs.status().unwrap().phase.active());
         })
         .await;
+}
+
+#[test]
+fn sampling_only_advances_the_matching_running_job() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let jobs = &app.images;
+    let mut input = request();
+    input.steps = 2;
+    let status = jobs.begin(&input).unwrap();
+    let mut update = jobs.progress_reader(status.id, input.steps);
+    let first = b"\r  |=========================>                        | 1/2 -   1.13s/it\x1b[K";
+    let last = b"\r  |==================================================| 2/2 -   1.21s/it\x1b[K";
+    let step = || jobs.status().unwrap().sampling.map(|s| s.completed);
+    update(first);
+    assert_eq!(step(), None);
+    jobs.advance(Phase::Running).unwrap();
+    update(first);
+    assert_eq!(step(), Some(1));
+    assert!(jobs.cancel(status.id));
+    update(last);
+    assert_eq!(step(), Some(1));
+    jobs.finish(Err(AppError::Cancelled("stopped".into())));
+    let next = jobs.begin(&input).unwrap();
+    jobs.advance(Phase::Running).unwrap();
+    update(last);
+    assert_eq!(step(), None);
+    let mut report = jobs.progress_reader(next.id, input.steps);
+    report(last);
+    report(first);
+    assert_eq!(step(), Some(2));
+    assert!(jobs.status().unwrap().phase == Phase::Running);
 }

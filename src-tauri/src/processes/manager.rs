@@ -12,7 +12,7 @@ use std::{
 use chrono::Utc;
 use parking_lot::Mutex as ParkingMutex;
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     process::{Child, Command},
     sync::{mpsc, oneshot, Mutex},
     time::{sleep, timeout, Instant},
@@ -38,6 +38,13 @@ struct ProcessRecord {
     summary: ParkingMutex<ProcessSummary>,
     logs: Arc<ParkingMutex<VecDeque<String>>>,
     control: mpsc::Sender<ProcessControl>,
+}
+
+type PrivateReader = Box<dyn FnMut(&[u8]) + Send>;
+
+struct ImageOutput<'a> {
+    directory: &'a Path,
+    consume: PrivateReader,
 }
 
 enum ProcessControl {
@@ -66,19 +73,23 @@ impl ProcessManager {
         self.spawn(label, executable, args, options, None).await
     }
 
-    // Image CLI diagnostics can include prompt text. Never retain those streams.
+    // The CLI can echo prompts. Keep both streams out of the normal log capture.
     pub async fn spawn_image(
         &self,
         executable: &Path,
         args: &[String],
         directory: &Path,
+        consume: impl FnMut(&[u8]) + Send + 'static,
     ) -> AppResult<String> {
         self.spawn(
             "Image generation",
             executable,
             args,
             SpawnOptions::default(),
-            Some(directory),
+            Some(ImageOutput {
+                directory,
+                consume: Box::new(consume),
+            }),
         )
         .await
     }
@@ -89,7 +100,7 @@ impl ProcessManager {
         executable: &Path,
         args: &[String],
         options: SpawnOptions,
-        private_directory: Option<&Path>,
+        image: Option<ImageOutput<'_>>,
     ) -> AppResult<String> {
         validate_spawn(label, args, &options.environment)?;
         let executable = canonical_executable(executable)?;
@@ -98,16 +109,14 @@ impl ProcessManager {
             .args(args)
             .env_clear()
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(directory) = private_directory {
-            command
-                .current_dir(directory)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
+        if let Some(output) = &image {
+            command.current_dir(output.directory).stderr(Stdio::null());
             #[cfg(windows)]
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         } else {
-            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            command.stderr(Stdio::piped());
         }
         apply_baseline_environment(&mut command);
         command.envs(options.environment);
@@ -123,8 +132,17 @@ impl ProcessManager {
         let id = Uuid::new_v4().to_string();
         let logs = Arc::new(ParkingMutex::new(VecDeque::with_capacity(MAX_LOG_LINES)));
         let mut readers = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            readers.push(Self::capture(stdout, Arc::clone(&logs), "stdout"));
+        if let Some(mut stdout) = child.stdout.take() {
+            if let Some(ImageOutput { mut consume, .. }) = image {
+                readers.push(tauri::async_runtime::spawn(async move {
+                    let mut buffer = [0u8; 4096];
+                    while let Ok(count @ 1..) = stdout.read(&mut buffer).await {
+                        consume(&buffer[..count]);
+                    }
+                }));
+            } else {
+                readers.push(Self::capture(stdout, Arc::clone(&logs), "stdout"));
+            }
         }
         if let Some(stderr) = child.stderr.take() {
             readers.push(Self::capture(stderr, Arc::clone(&logs), "stderr"));

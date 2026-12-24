@@ -1,4 +1,5 @@
 mod output;
+mod progress;
 mod repository;
 pub use repository::ImagePage;
 #[cfg(test)]
@@ -50,6 +51,7 @@ pub struct ImageStatus {
     model_id: String,
     phase: Phase,
     elapsed_seconds: u64,
+    sampling: Option<progress::Sampling>,
     seed: u32,
     path: Option<String>,
     error: Option<String>,
@@ -168,6 +170,7 @@ impl ImageJobs {
             model_id: request.model_id.clone(),
             phase: Phase::Preparing,
             elapsed_seconds: 0,
+            sampling: None,
             seed: request
                 .seed
                 .unwrap_or_else(|| (Uuid::new_v4().as_u128() as u32) & 0x7fff_ffff),
@@ -209,7 +212,37 @@ impl ImageJobs {
         };
     }
 
-    async fn run(&self, status: ImageStatus, request: ImageRequest) -> AppResult<String> {
+    fn progress_reader(
+        self: &Arc<Self>,
+        id: Uuid,
+        steps: u32,
+    ) -> impl FnMut(&[u8]) + Send + 'static {
+        let jobs = Arc::downgrade(self);
+        let mut decoder = progress::Decoder::new(steps);
+        move |bytes| {
+            decoder.push(bytes, |step| {
+                let Some(jobs) = jobs.upgrade() else { return };
+                let mut current = jobs.current.lock();
+                let Some(job) = current.as_mut() else { return };
+                // A late pipe read must never update a cancelled, finished or replacement job.
+                if job.status.id == id
+                    && job.status.phase == Phase::Running
+                    && job
+                        .status
+                        .sampling
+                        .is_none_or(|last| step.completed > last.completed)
+                {
+                    job.status.sampling = Some(step);
+                }
+            })
+        }
+    }
+
+    async fn run(
+        self: &Arc<Self>,
+        status: ImageStatus,
+        request: ImageRequest,
+    ) -> AppResult<String> {
         let _cpu = self.engines.reserve_image_cpu().await?;
         let (_package, exe) = self.packages.acquire_image().await?;
         self.advance(Phase::Preparing)?;
@@ -225,7 +258,12 @@ impl ImageJobs {
         self.advance(Phase::Running)?;
         let process = self
             .processes
-            .spawn_image(&exe, &args, &stage.directory)
+            .spawn_image(
+                &exe,
+                &args,
+                &stage.directory,
+                self.progress_reader(status.id, request.steps),
+            )
             .await?;
         self.wait(&process, Duration::from_secs(30 * 60)).await?;
         self.advance(Phase::Saving)?;
