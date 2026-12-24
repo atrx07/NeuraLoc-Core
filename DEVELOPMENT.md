@@ -66,6 +66,18 @@ The browser Vite build uses a typed demo bridge when Tauri IPC is unavailable. T
 
 To exercise the image package service on Windows x64, set `NEURALOC_SD_CPU_ZIP` to the absolute path of the unchanged ZIP linked in the README and run `cargo test --manifest-path src-tauri/Cargo.toml verifies_official_image_runtime_without_a_model -- --ignored`. It uses a temporary database and installation, runs the owned probes, checks tamper detection and uninstalls. No model is needed.
 
+### Local SD 1.x acceptance test
+
+On Windows x64, set both environment variables to existing files. Use a trusted single-file SD 1.x checkpoint and the pinned runtime archive linked in the README. This opt-in test uses a temporary application directory and leaves the supplied files alone. It performs no downloads.
+
+```powershell
+$env:NEURALOC_SD_CPU_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-cpu-x64.zip"
+$env:NEURALOC_TEST_SD1="C:\path\to\sd1.safetensors"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1 -- --ignored --exact --nocapture
+```
+
+The test runs the README request through the normal memory gate, checks the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the preflight estimate and the highest observed CLI working set sampled about every 200 ms. Sampling may miss brief peaks. The test removes its temporary output and checks that no owned child is left running.
+
 ## Packaging
 
 Production packaging uses `npm.cmd run tauri build`. Native engine packages and the catalog are versioned separately and verified during installation. Portable mode is a data-location option, not an unsigned repack of the application.

@@ -34,6 +34,110 @@ fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
     stage.publish(&app.database, &params).unwrap().into()
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "requires NEURALOC_TEST_SD1 and NEURALOC_SD_CPU_ZIP, runs real CPU inference"]
+async fn generates_and_cancels_local_sd1() {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let checkpoint = std::env::var("NEURALOC_TEST_SD1")
+        .expect("Set NEURALOC_TEST_SD1 to a trusted SD 1.x .safetensors file");
+    let archive = std::env::var("NEURALOC_SD_CPU_ZIP")
+        .expect("Set NEURALOC_SD_CPU_ZIP to the pinned CPU archive");
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let model_id = app.models.import_image(&checkpoint).unwrap();
+    assert_eq!(app.models.list_images().unwrap()[0].family, "SD 1.x");
+    let jobs = app.images.clone();
+    app.processes
+        .run_test_with_cleanup(async move {
+            jobs.packages
+                .install_offline(SD_CPU_PACKAGE_ID, &archive)
+                .await
+                .unwrap();
+            for cancel in [false, true] {
+                let input = ImageRequest {
+                    model_id: model_id.clone(),
+                    prompt: "A red ceramic cup on a white table".into(),
+                    negative_prompt: String::new(),
+                    seed: Some(42),
+                    steps: 8,
+                    width: 512,
+                    height: 512,
+                    cfg_scale: 7.0,
+                };
+                eprintln!(
+                    "Preflight {:?}",
+                    jobs.models.preflight_image(&input).unwrap()
+                );
+                let id = jobs.start(input).unwrap().id;
+                let mut system = System::new();
+                let mut peak = 0;
+                let mut stopped = false;
+                let status = tokio::time::timeout(Duration::from_secs(32 * 60), async {
+                    loop {
+                        let status = jobs.status().unwrap();
+                        if !status.phase.active() {
+                            break status;
+                        }
+                        if status.phase == Phase::Running {
+                            if let Some(pid) = jobs
+                                .processes
+                                .summaries()
+                                .await
+                                .into_iter()
+                                .find(|p| p.label == "Image generation" && !p.state.is_terminal())
+                                .and_then(|p| p.pid)
+                                .map(Pid::from_u32)
+                            {
+                                system.refresh_processes_specifics(
+                                    ProcessesToUpdate::Some(&[pid]),
+                                    true,
+                                    ProcessRefreshKind::nothing().with_memory(),
+                                );
+                                if let Some(process) = system.process(pid) {
+                                    peak = peak.max(process.memory());
+                                }
+                                if cancel && !stopped {
+                                    stopped = jobs.cancel(id);
+                                }
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                })
+                .await
+                .expect("image job did not finish");
+                eprintln!(
+                    "Elapsed {} s, sampled peak working set {} bytes",
+                    status.elapsed_seconds, peak
+                );
+                assert_eq!(status.id, id);
+                assert!(status.error.is_none(), "{:?}", status.error);
+                if cancel {
+                    assert!(stopped && status.phase == Phase::Cancelled);
+                    assert!(jobs.preview(id, false).is_err());
+                } else {
+                    assert!(status.phase == Phase::Completed && peak > 0);
+                    assert!(jobs.preview(id, false).is_ok());
+                }
+                assert_eq!(jobs.list(0).unwrap().total, 1);
+                assert_eq!(jobs.processes.active_count().await, 0);
+            }
+            jobs.packages.uninstall(SD_CPU_PACKAGE_ID).await.unwrap();
+        })
+        .await;
+    drop(app);
+    let reopened = AppState::new(&dir.0).unwrap();
+    let page = reopened.images.list(0).unwrap();
+    let id = Uuid::parse_str(&page.items[0].id).unwrap();
+    assert!(reopened.images.preview(id, true).is_ok());
+    assert_eq!(
+        fs::read_dir(dir.0.join("outputs/images")).unwrap().count(),
+        1
+    );
+}
+
 #[test]
 fn gallery_reopens_saved_images_and_handles_missing_or_invalid_files() {
     let dir = Directory::new();
