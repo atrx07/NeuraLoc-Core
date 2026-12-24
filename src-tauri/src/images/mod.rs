@@ -6,7 +6,7 @@ pub use repository::ImagePage;
 mod tests;
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -19,7 +19,7 @@ use crate::{
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
     models::{ImageRequest, ModelService},
-    processes::{EngineLifecycle, ProcessManager},
+    processes::{EngineLifecycle, ProcessManager, SpawnedProcess},
     storage::Database,
 };
 
@@ -44,6 +44,13 @@ impl Phase {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageMemory {
+    estimated_ram_bytes: u64,
+    peak_working_set_bytes: Option<u64>,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageStatus {
@@ -52,6 +59,7 @@ pub struct ImageStatus {
     phase: Phase,
     elapsed_seconds: u64,
     sampling: Option<progress::Sampling>,
+    memory: Option<ImageMemory>,
     seed: u32,
     path: Option<String>,
     error: Option<String>,
@@ -171,6 +179,7 @@ impl ImageJobs {
             phase: Phase::Preparing,
             elapsed_seconds: 0,
             sampling: None,
+            memory: None,
             seed: request
                 .seed
                 .unwrap_or_else(|| (Uuid::new_v4().as_u128() as u32) & 0x7fff_ffff),
@@ -249,8 +258,10 @@ impl ImageJobs {
         let stage = output::Stage::new(&self.data, status.id)?;
         stage.prompts(&request.prompt, &request.negative_prompt)?;
         let models = Arc::clone(&self.models);
-        let (request, file) = tokio::task::spawn_blocking(move || {
-            models.admit_image(&request).map(|file| (request, file))
+        let (request, (file, estimate)) = tokio::task::spawn_blocking(move || {
+            models
+                .admit_image(&request)
+                .map(|admission| (request, admission))
         })
         .await
         .map_err(|_| AppError::Operation("Image admission stopped.".into()))??;
@@ -265,26 +276,53 @@ impl ImageJobs {
                 self.progress_reader(status.id, request.steps),
             )
             .await?;
-        self.wait(&process, Duration::from_secs(30 * 60)).await?;
+        let memory = self
+            .wait(&process, estimate, Duration::from_secs(30 * 60))
+            .await?;
         self.advance(Phase::Saving)?;
-        let parameters = repository::ImageParameters::new(&request, file.display_name, status.seed);
+        let parameters = repository::ImageParameters::new(
+            &request,
+            file.display_name,
+            status.seed,
+            Some(memory),
+        );
         let db = Arc::clone(&self.database);
         tokio::task::spawn_blocking(move || stage.publish(&db, &parameters))
             .await
             .map_err(|_| AppError::Operation("Image validation stopped.".into()))?
     }
 
-    async fn wait(&self, process: &str, limit: Duration) -> AppResult<()> {
+    async fn wait(
+        &self,
+        process: &SpawnedProcess,
+        estimate: u64,
+        limit: Duration,
+    ) -> AppResult<ImageMemory> {
         let started = Instant::now();
+        let mut memory = ImageMemory {
+            estimated_ram_bytes: estimate,
+            peak_working_set_bytes: None,
+        };
         loop {
-            let cancelled = self
-                .current
-                .lock()
-                .as_ref()
-                .is_some_and(|job| job.status.phase == Phase::Cancelling);
+            let summary = self
+                .processes
+                .summary(&process.id)
+                .await
+                .ok_or_else(|| AppError::Process("Image process missing.".into()))?;
+            // Include one last read after exit. A failed read must not erase a
+            // previous high-water mark or turn a valid generation into a failure.
+            memory.peak_working_set_bytes = memory
+                .peak_working_set_bytes
+                .max(process.peak_working_set_bytes());
+            let cancelled = {
+                let mut current = self.current.lock();
+                let job = current.as_mut().expect("active image job");
+                job.status.memory = Some(memory);
+                job.status.phase == Phase::Cancelling
+            };
             if cancelled || started.elapsed() >= limit {
                 self.processes
-                    .stop_with_grace(process, Duration::from_millis(100))
+                    .stop_with_grace(&process.id, Duration::from_millis(100))
                     .await?;
                 return Err(if cancelled {
                     AppError::Cancelled("Image generation stopped.".into())
@@ -292,14 +330,9 @@ impl ImageJobs {
                     AppError::Engine("Image generation timed out.".into())
                 });
             }
-            let summary = self
-                .processes
-                .summary(process)
-                .await
-                .ok_or_else(|| AppError::Process("Image process missing.".into()))?;
             if summary.state.is_terminal() {
                 if summary.state == EngineLifecycle::Stopped && summary.exit_code == Some(0) {
-                    return Ok(());
+                    return Ok(memory);
                 }
                 return Err(AppError::Engine(format!(
                     "Image runtime stopped (exit {:?}). Check the checkpoint and available RAM.",

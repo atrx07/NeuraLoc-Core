@@ -30,7 +30,7 @@ pub struct ImagePreflight {
     weight_bytes: u64,
     activation_bytes: u64,
     workspace_bytes: u64,
-    estimated_ram_bytes: u64,
+    pub(crate) estimated_ram_bytes: u64,
     reserved_ram_bytes: u64,
     available_ram_bytes: u64,
     usable_ram_bytes: u64,

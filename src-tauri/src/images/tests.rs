@@ -30,7 +30,7 @@ fn request() -> ImageRequest {
 fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
     let stage = output::Stage::new(&app.images.data, id).unwrap();
     fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
-    let params = repository::ImageParameters::new(&request(), "Fixture".into(), 0);
+    let params = repository::ImageParameters::new(&request(), "Fixture".into(), 0, None);
     stage.publish(&app.database, &params).unwrap().into()
 }
 
@@ -38,8 +38,6 @@ fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires NEURALOC_TEST_SD1 and NEURALOC_SD_CPU_ZIP, runs real CPU inference"]
 async fn generates_and_cancels_local_sd1() {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-
     let checkpoint = std::env::var("NEURALOC_TEST_SD1")
         .expect("Set NEURALOC_TEST_SD1 to a trusted SD 1.x .safetensors file");
     let archive = std::env::var("NEURALOC_SD_CPU_ZIP")
@@ -66,13 +64,9 @@ async fn generates_and_cancels_local_sd1() {
                     height: 512,
                     cfg_scale: 7.0,
                 };
-                eprintln!(
-                    "Preflight {:?}",
-                    jobs.models.preflight_image(&input).unwrap()
-                );
+                let preflight = jobs.models.preflight_image(&input).unwrap();
+                eprintln!("Preflight {preflight:?}");
                 let id = jobs.start(input).unwrap().id;
-                let mut system = System::new();
-                let mut peak = 0;
                 let mut stopped = false;
                 let status = tokio::time::timeout(Duration::from_secs(32 * 60), async {
                     loop {
@@ -80,45 +74,34 @@ async fn generates_and_cancels_local_sd1() {
                         if !status.phase.active() {
                             break status;
                         }
-                        if status.phase == Phase::Running {
-                            if let Some(pid) = jobs
-                                .processes
-                                .summaries()
-                                .await
-                                .into_iter()
-                                .find(|p| p.label == "Image generation" && !p.state.is_terminal())
-                                .and_then(|p| p.pid)
-                                .map(Pid::from_u32)
-                            {
-                                system.refresh_processes_specifics(
-                                    ProcessesToUpdate::Some(&[pid]),
-                                    true,
-                                    ProcessRefreshKind::nothing().with_memory(),
-                                );
-                                if let Some(process) = system.process(pid) {
-                                    peak = peak.max(process.memory());
-                                }
-                                if cancel && !stopped {
-                                    stopped = jobs.cancel(id);
-                                }
-                            }
+                        if cancel
+                            && !stopped
+                            && status.phase == Phase::Running
+                            && status.memory.is_some()
+                        {
+                            stopped = jobs.cancel(id);
                         }
                         tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                 })
                 .await
                 .expect("image job did not finish");
-                eprintln!(
-                    "Elapsed {} s, sampled peak working set {} bytes",
-                    status.elapsed_seconds, peak
-                );
                 assert_eq!(status.id, id);
                 assert!(status.error.is_none(), "{:?}", status.error);
+                let memory = status.memory.unwrap();
+                assert_eq!(preflight.estimated_ram_bytes, memory.estimated_ram_bytes);
+                eprintln!(
+                    "Elapsed {} s, launch estimate {} bytes, peak working set {:?} bytes",
+                    status.elapsed_seconds,
+                    memory.estimated_ram_bytes,
+                    memory.peak_working_set_bytes
+                );
                 if cancel {
                     assert!(stopped && status.phase == Phase::Cancelled);
                     assert!(jobs.preview(id, false).is_err());
                 } else {
-                    assert!(status.phase == Phase::Completed && peak > 0);
+                    assert!(status.phase == Phase::Completed);
+                    assert!(memory.peak_working_set_bytes.is_some_and(|peak| peak > 0));
                     assert_eq!(
                         status.sampling.map(|s| (s.completed, s.total)),
                         Some((8, 8))
@@ -134,12 +117,46 @@ async fn generates_and_cancels_local_sd1() {
     drop(app);
     let reopened = AppState::new(&dir.0).unwrap();
     let page = reopened.images.list(0).unwrap();
+    let memory = page.items[0].parameters.as_ref().unwrap().memory.unwrap();
+    assert!(memory.estimated_ram_bytes > 0 && memory.peak_working_set_bytes.is_some());
     let id = Uuid::parse_str(&page.items[0].id).unwrap();
     assert!(reopened.images.preview(id, true).is_ok());
     assert_eq!(
         fs::read_dir(dir.0.join("outputs/images")).unwrap().count(),
         1
     );
+}
+
+#[test]
+fn gallery_reopens_memory_reports_with_or_without_a_peak() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let readings = [(Uuid::new_v4(), Some(5u64 << 30)), (Uuid::new_v4(), None)];
+    for (id, peak) in readings {
+        let stage = output::Stage::new(&app.images.data, id).unwrap();
+        fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
+        let memory = ImageMemory {
+            estimated_ram_bytes: 8 << 30,
+            peak_working_set_bytes: peak,
+        };
+        let params =
+            repository::ImageParameters::new(&request(), "Fixture".into(), 0, Some(memory));
+        stage.publish(&app.database, &params).unwrap();
+    }
+    drop(app);
+    let app = AppState::new(&dir.0).unwrap();
+    let page = app.images.list(0).unwrap();
+    for (id, peak) in readings {
+        let saved = page
+            .items
+            .iter()
+            .find(|item| item.id == id.to_string())
+            .unwrap();
+        let memory = saved.parameters.as_ref().unwrap().memory.unwrap();
+        assert_eq!(memory.estimated_ram_bytes, 8 << 30);
+        assert_eq!(memory.peak_working_set_bytes, peak);
+        assert!(app.images.preview(id, true).is_ok());
+    }
 }
 
 #[test]
@@ -156,6 +173,7 @@ fn gallery_reopens_saved_images_and_handles_missing_or_invalid_files() {
     let page = serde_json::to_value(app.images.list(0).unwrap()).unwrap();
     assert_eq!(page["items"][0]["parameters"]["seed"], 0);
     assert_eq!(page["items"][0]["parameters"]["modelName"], "Fixture");
+    assert!(page["items"][0]["parameters"].get("memory").is_none());
     assert_eq!(page["items"][0]["path"], path.to_str().unwrap());
     assert!(!page.to_string().contains("private-text"));
     for (thumbnail, side) in [(false, 256), (true, 128)] {
@@ -233,7 +251,7 @@ fn gallery_rejects_redirects_linked_files_and_mismatched_records() {
 fn gallery_pages_tied_timestamps_and_isolates_malformed_metadata() {
     let dir = Directory::new();
     let app = AppState::new(&dir.0).unwrap();
-    let params = repository::ImageParameters::new(&request(), "fixture".into(), 42);
+    let params = repository::ImageParameters::new(&request(), "fixture".into(), 42, None);
     for i in 1..=14 {
         let id = Uuid::from_u128(i);
         let path = dir
@@ -287,6 +305,10 @@ fn image_child() {
     if prompt == "wait" {
         std::thread::sleep(Duration::from_secs(20));
     }
+    // Touch resident pages in a real owned child without needing a model.
+    let pages = vec![42u8; 8 * 1024 * 1024];
+    std::thread::sleep(Duration::from_millis(320));
+    std::hint::black_box(&pages);
     fs::write("result.png", output::fixture()).unwrap();
 }
 
@@ -306,6 +328,7 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
             drop(cpu);
             for mode in ["success", "cancel", "timeout"] {
                 let status = jobs.begin(&request).unwrap();
+                assert!(status.memory.is_none());
                 assert!(jobs.begin(&request).is_err());
                 let stage = output::Stage::new(&jobs.data, status.id).unwrap();
                 let path = stage.directory.clone();
@@ -320,7 +343,7 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                     )
                     .unwrap();
                 jobs.advance(Phase::Running).unwrap();
-                let pid = jobs
+                let process = jobs
                     .processes
                     .spawn_image(
                         &std::env::current_exe().unwrap(),
@@ -343,21 +366,38 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                 } else {
                     Duration::from_secs(5)
                 };
-                let result = jobs.wait(&pid, limit).await;
-                assert!(jobs.processes.logs(&pid).await.is_empty());
+                let result = jobs.wait(&process, 2 << 30, limit).await;
+                assert!(jobs.processes.logs(&process.id).await.is_empty());
                 if mode == "success" {
-                    result.unwrap();
+                    let memory = result.unwrap();
+                    assert_eq!(memory.estimated_ram_bytes, 2 << 30);
+                    #[cfg(windows)]
+                    assert!(memory
+                        .peak_working_set_bytes
+                        .is_some_and(|bytes| bytes >= 8 << 20));
+                    #[cfg(not(windows))]
+                    assert!(memory.peak_working_set_bytes.is_none());
                     let snapshot = serde_json::to_value(jobs.status().unwrap()).unwrap();
+                    assert_eq!(snapshot["memory"], serde_json::to_value(memory).unwrap());
                     assert_eq!(snapshot["sampling"]["completed"], 1);
                     assert_eq!(snapshot["sampling"]["total"], 1);
                     assert!(!snapshot.to_string().contains("private"));
                     jobs.advance(Phase::Saving).unwrap();
                     assert!(!jobs.cancel(status.id));
-                    let params =
-                        repository::ImageParameters::new(&request, "test".into(), status.seed);
+                    let params = repository::ImageParameters::new(
+                        &request,
+                        "test".into(),
+                        status.seed,
+                        Some(memory),
+                    );
                     let published = stage.publish(&jobs.database, &params).unwrap();
                     assert!(Path::new(&published).is_file());
                     jobs.finish(Ok(published));
+                    let saved = serde_json::to_value(jobs.list(0).unwrap()).unwrap();
+                    assert_eq!(
+                        saved["items"][0]["parameters"]["memory"],
+                        snapshot["memory"]
+                    );
                     assert!(jobs
                         .preview(status.id, false)
                         .unwrap()

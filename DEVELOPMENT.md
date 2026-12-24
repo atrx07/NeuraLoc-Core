@@ -76,7 +76,7 @@ $env:NEURALOC_TEST_SD1="C:\path\to\sd1.safetensors"
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1 -- --ignored --exact --nocapture
 ```
 
-The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the preflight estimate and the highest observed CLI working set sampled about every 200 ms. Sampling may miss brief peaks. The test removes its temporary output and checks that no owned child is left running.
+The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. The test removes its temporary output and checks that no owned child is left running.
 
 ## Packaging
 

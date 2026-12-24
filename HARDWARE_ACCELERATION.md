@@ -64,6 +64,8 @@ For llama, qwen2 and qwen3 the explicit formula requires consistent scalar dimen
 
 The single-image estimate includes the full file plus a potential float32 copy of all tensor elements (including text encoders and VAE). SD 1.x adds 4,096 bytes per output pixel for activations and 1 GiB workspace. SDXL base adds 6,144 bytes per pixel and 2 GiB workspace. These are provisional planning allowances, not measured peaks. Confidence stays low until calibrated with real runs. The same CPU reserve and fit thresholds as Chat apply. A missing or inconsistent RAM reading fails the check. This is not a GPU estimate or an allocation.
 
+On Windows each image job records the launch estimate and the highest available working set reported by the CLI process's [Windows memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters). The working set measures resident pages in that process. It excludes the desktop app and cannot establish total memory demand under paging. Historical readings are for comparison only. Every launch checks available memory again.
+
 ### Fit score
 
 Hard incompatibility yields `Not recommended`. Otherwise:

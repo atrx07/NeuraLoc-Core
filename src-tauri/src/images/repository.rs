@@ -4,7 +4,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ImageRequest, SD_CPU_PACKAGE_ID};
+use super::{ImageMemory, ImageRequest, SD_CPU_PACKAGE_ID};
 use crate::{
     errors::{AppError, AppResult},
     models::validate_image_parameters,
@@ -27,10 +27,17 @@ pub struct ImageParameters {
     cfg_scale: f64,
     sampler: String,
     backend: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) memory: Option<ImageMemory>,
 }
 
 impl ImageParameters {
-    pub(super) fn new(request: &ImageRequest, model_name: String, seed: u32) -> Self {
+    pub(super) fn new(
+        request: &ImageRequest,
+        model_name: String,
+        seed: u32,
+        memory: Option<ImageMemory>,
+    ) -> Self {
         Self {
             model_id: request.model_id.clone(),
             model_name,
@@ -42,6 +49,7 @@ impl ImageParameters {
             cfg_scale: request.cfg_scale,
             sampler: "euler".into(),
             backend: "cpu".into(),
+            memory,
         }
     }
 

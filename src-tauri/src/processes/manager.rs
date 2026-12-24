@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
 
-use super::{EngineLifecycle, ProcessSummary};
+use super::{EngineLifecycle, ProcessSummary, SpawnedProcess};
 
 const MAX_ARGUMENTS: usize = 256;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
@@ -70,7 +70,9 @@ impl ProcessManager {
         args: &[String],
         options: SpawnOptions,
     ) -> AppResult<String> {
-        self.spawn(label, executable, args, options, None).await
+        self.spawn(label, executable, args, options, None)
+            .await
+            .map(|process| process.id)
     }
 
     // The CLI can echo prompts. Keep both streams out of the normal log capture.
@@ -80,7 +82,7 @@ impl ProcessManager {
         args: &[String],
         directory: &Path,
         consume: impl FnMut(&[u8]) + Send + 'static,
-    ) -> AppResult<String> {
+    ) -> AppResult<SpawnedProcess> {
         self.spawn(
             "Image generation",
             executable,
@@ -101,7 +103,7 @@ impl ProcessManager {
         args: &[String],
         options: SpawnOptions,
         image: Option<ImageOutput<'_>>,
-    ) -> AppResult<String> {
+    ) -> AppResult<SpawnedProcess> {
         validate_spawn(label, args, &options.environment)?;
         let executable = canonical_executable(executable)?;
         let mut command = Command::new(&executable);
@@ -130,6 +132,7 @@ impl ProcessManager {
             .spawn()
             .map_err(|error| AppError::Process(format!("could not start {label}: {error}")))?;
         let id = Uuid::new_v4().to_string();
+        let process = SpawnedProcess::new(id.clone(), &child, image.is_some());
         let logs = Arc::new(ParkingMutex::new(VecDeque::with_capacity(MAX_LOG_LINES)));
         let mut readers = Vec::new();
         if let Some(mut stdout) = child.stdout.take() {
@@ -161,9 +164,9 @@ impl ProcessManager {
             logs,
             control,
         });
-        processes.insert(id.clone(), Arc::clone(&record));
+        processes.insert(id, Arc::clone(&record));
         tauri::async_runtime::spawn(Self::supervise(child, record, receiver, readers));
-        Ok(id)
+        Ok(process)
     }
 
     async fn supervise(
