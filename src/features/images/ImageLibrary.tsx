@@ -11,6 +11,7 @@ const labels = { ready: "Header checked", missing: "Missing", invalid: "Invalid"
 
 export function ImageLibrary() {
   const job = useAppStore((state) => state.imageJob);
+  const preset = useAppStore((state) => state.imagePreset);
   const [models, setModels] = useState<ImageCheckpoint[]>([]);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -21,12 +22,21 @@ export function ImageLibrary() {
   useEffect(() => {
     let current = true;
     void bridge.listImageCheckpoints().then((rows) => {
-      if (current) setModels(rows);
+      if (!current) return;
+      setModels(rows);
+      if (preset) {
+        if (rows.some((row) => row.id === preset.modelId && row.verificationState === "ready")) {
+          setExpanded(preset.modelId);
+          setNotice("Gallery settings loaded. Enter a new prompt and check CPU fit.");
+        } else {
+          setError(`Cannot reuse these settings. The original checkpoint is unavailable. Import or recheck ${preset.modelName}.`);
+        }
+      }
     }).catch((reason) => {
       if (current) setError(reason?.message ?? "Could not read image checkpoints.");
     }).finally(() => { if (current) setBusy(null); });
     return () => { current = false; };
-  }, []);
+  }, [preset]);
 
   async function change(action: "import" | "recheck" | "remove" | "refresh", model?: ImageCheckpoint) {
     if (busy) return;
@@ -109,7 +119,7 @@ export function ImageLibrary() {
               </button>
             </div>
             {model.verificationError && <small role="alert">{model.verificationError}</small>}
-            {expanded === model.id && <ImageFitForm model={model} />}
+            {expanded === model.id && <ImageFitForm model={model} preset={preset?.modelId === model.id ? preset : null} />}
           </li>)}
         </ul>
         {!matches.length && <div className="empty-state"><h2>No matching checkpoints</h2>

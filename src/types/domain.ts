@@ -110,6 +110,28 @@ export interface ImageRequest {
   seed: number | null;
 }
 
+export interface ImageParameters extends Omit<ImageRequest, "prompt" | "negativePrompt" | "seed"> {
+  modelName: string;
+  packageId: string;
+  sampler: string;
+  backend: string;
+  seed: number;
+}
+
+export interface ImageOutput {
+  id: string;
+  createdAt: string;
+  path: string | null;
+  parameters: ImageParameters | null;
+}
+
+export interface ImagePage {
+  items: ImageOutput[];
+  total: number;
+  page: number;
+  pageCount: number;
+}
+
 export interface ImagePreflight {
   fit: ModelFitLabel;
   confidence: "low";

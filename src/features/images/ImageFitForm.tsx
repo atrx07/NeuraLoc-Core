@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ImagePlus, LoaderCircle, MemoryStick } from "lucide-react";
 import { imageRunning, useAppStore } from "../../stores/app-store";
 import { bridge } from "../../services/bridge";
-import type { ImageCheckpoint, ImagePreflight } from "../../types/domain";
+import type { ImageCheckpoint, ImageParameters, ImagePreflight } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 
 const fitLabels = {
@@ -12,7 +12,7 @@ const fitLabels = {
   not_recommended: "Insufficient RAM",
 };
 
-export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
+export function ImageFitForm({ model, preset }: { model: ImageCheckpoint; preset: ImageParameters | null }) {
   const [report, setReport] = useState<ImagePreflight | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -60,15 +60,15 @@ export function ImageFitForm({ model }: { model: ImageCheckpoint }) {
     <fieldset disabled={checking}>
       <legend>Text to image / CPU</legend>
       <div className="image-prompts">
-        <label>Prompt<textarea name="prompt" rows={2} maxLength={4096} required /></label>
+        <label>Prompt<textarea name="prompt" rows={2} maxLength={4096} required autoFocus={!!preset} /></label>
         <label>Negative prompt<textarea name="negativePrompt" rows={2} maxLength={4096} placeholder="Optional" /></label>
       </div>
       <div className="image-parameters">
-        <label>Width (px)<input name="width" type="number" min={256} max={1024} step={64} defaultValue={side} required /></label>
-        <label>Height (px)<input name="height" type="number" min={256} max={1024} step={64} defaultValue={side} required /></label>
-        <label>Steps<input name="steps" type="number" min={1} max={50} defaultValue={20} required /></label>
-        <label>CFG scale<input name="cfgScale" type="number" min={1} max={20} step={0.1} defaultValue={7} required /></label>
-        <label>Seed<input name="seed" type="number" min={0} max={2147483647} placeholder="Random" /></label>
+        <label>Width (px)<input name="width" type="number" min={256} max={1024} step={64} defaultValue={preset?.width ?? side} required /></label>
+        <label>Height (px)<input name="height" type="number" min={256} max={1024} step={64} defaultValue={preset?.height ?? side} required /></label>
+        <label>Steps<input name="steps" type="number" min={1} max={50} defaultValue={preset?.steps ?? 20} required /></label>
+        <label>CFG scale<input name="cfgScale" type="number" min={1} max={20} step={0.1} defaultValue={preset?.cfgScale ?? 7} required /></label>
+        <label>Seed<input name="seed" type="number" min={0} max={2147483647} defaultValue={preset?.seed} placeholder="Random" /></label>
         <button type="submit" className="secondary-button">
           {checking ? <LoaderCircle className="spin" size={16} /> : <MemoryStick size={16} />} Check CPU fit
         </button>

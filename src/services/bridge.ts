@@ -22,6 +22,7 @@ import type {
   HardwareSnapshot,
   ImageCheckpoint,
   ImageJob,
+  ImagePage,
   ImagePreflight,
   ImageRequest,
   ImportModelOutcome,
@@ -146,8 +147,13 @@ export const bridge = {
     return invoke<boolean>("cancel_image_generation", { jobId });
   },
 
-  async getImagePreview(jobId: string): Promise<ArrayBuffer> {
-    return invoke<ArrayBuffer>("get_image_preview", { jobId });
+  async listImageOutputs(page: number): Promise<ImagePage> {
+    if (!isTauri()) return { items: [], total: 0, page: 0, pageCount: 1 };
+    return invoke<ImagePage>("list_image_outputs", { page });
+  },
+
+  async getImagePreview(jobId: string, thumbnail = false): Promise<ArrayBuffer> {
+    return invoke<ArrayBuffer>("get_image_preview", { jobId, thumbnail });
   },
 
   async preflightImage(request: ImageRequest): Promise<ImagePreflight> {

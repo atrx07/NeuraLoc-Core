@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ImageJob, ModelDownload, NavigationId, Theme } from "../types/domain";
+import type { ImageJob, ImageParameters, ModelDownload, NavigationId, Theme } from "../types/domain";
 
 export function imageRunning(job: ImageJob | null) {
   return !!job && ["preparing", "running", "cancelling", "saving"].includes(job.phase);
@@ -7,6 +7,8 @@ export function imageRunning(job: ImageJob | null) {
 
 interface AppStore {
   imageJob: ImageJob | null;
+  imagePreset: ImageParameters | null;
+  reuseImageSettings: (parameters: ImageParameters) => void;
   activeView: NavigationId;
   sidebarCollapsed: boolean;
   theme: Theme;
@@ -21,6 +23,8 @@ interface AppStore {
 
 export const useAppStore = create<AppStore>((set) => ({
   imageJob: null,
+  imagePreset: null,
+  reuseImageSettings: (imagePreset) => set({ activeView: "images", imagePreset }),
   activeView: "chat",
   sidebarCollapsed: false,
   theme: "dark",
@@ -31,7 +35,7 @@ export const useAppStore = create<AppStore>((set) => ({
     downloads: [job, ...state.downloads.filter((row) => row.catalogId !== job.catalogId)],
     libraryRevision: state.libraryRevision + Number(job.state === "completed"),
   })),
-  setActiveView: (activeView) => set({ activeView }),
+  setActiveView: (activeView) => set({ activeView, imagePreset: null }),
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   setTheme: (theme) => set({ theme }),
 }));

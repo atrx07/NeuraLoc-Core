@@ -120,7 +120,15 @@ In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Cho
 3. Select **Check CPU fit**. If RAM is sufficient, select **Generate image**. The app checks the package, file and RAM again. An unavailable or over-budget reading blocks launch.
 4. Switch to Hardware and back. The job shows its stage and elapsed time. On success check the preview and saved PNG path. Run again and use **Stop generation** before saving to check cancellation.
 
-This is one CPU image at a time, not GPU generation. The fixture and simulated UI flows passed; a real SD checkpoint run is still pending. The latest preview lasts for this app session. Saved files remain under `outputs/images` in app data. Gallery browsing is next.
+The CPU runtime generates one image at a time. The fixture and simulated UI flows passed. A real SD checkpoint run is still pending. See [Development](DEVELOPMENT.md) for the opt-in local test.
+
+### Browse saved images
+
+Open **Gallery** from the sidebar or a completed image job. The newest images appear first, 12 per page. Select a thumbnail to inspect the PNG, checkpoint, seed, dimensions, steps, CFG scale, sampler, runtime and saved path. Use the left and right arrow keys to move within the page and Esc to close.
+
+**Reuse settings** opens the original indexed checkpoint in Image Studio. Enter a new prompt and check CPU fit before generating. Gallery keeps the settings and leaves both prompt fields blank.
+
+Files stay under `outputs/images` in app data. The Gallery index survives restarts. If a PNG is missing or unreadable, its record stays visible. Restore the original file at the displayed path and select **Refresh Gallery**. Gallery only lists images saved by the desktop app.
 
 ## Browser UI Preview
 

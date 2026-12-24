@@ -213,9 +213,11 @@ Windows CPU runtime milestone: stable-diffusion.cpp `9c4cbc6` install, import, v
 
 Implemented: bounded single-image preflight in Images. Rust checks request limits, revalidates the indexed file and reports a low-confidence CPU RAM estimate using a fresh sample and system reserve. No engine is launched.
 
-Implemented: single-job CPU generation, fresh package/checkpoint and RAM checks, stage and elapsed-time reporting, cancellation, validated PNG publishing, an outputs row and in-session preview. Fixture coverage is not real-model acceptance.
+Implemented: single-job CPU generation, fresh package/checkpoint and RAM checks, stage and elapsed-time reporting, cancellation, validated PNG publishing and persistent preview by job ID. Real-model acceptance remains pending.
 
-Next: run the README smoke test with a trusted local SD 1.x file when RAM permits, check actual peak usage and cancellation, then build Gallery browsing from the outputs table. Add restart-safe preview lookup, missing-file handling and bounded thumbnails. SDXL validation, per-step progress and accelerated routes remain pending.
+Gallery now browses saved images across restarts, shows per-file errors and bounded thumbnails, and reuses saved settings with a fresh prompt and memory check. The opt-in SD 1.x smoke test in `DEVELOPMENT.md` measures the sampled peak working set and checks cancellation and reopening.
+
+Run the smoke test when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. SDXL validation, per-step progress and accelerated routes remain pending.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 
