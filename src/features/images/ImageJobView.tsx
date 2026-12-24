@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Images, LoaderCircle, Square } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { imageRunning, useAppStore } from "../../stores/app-store";
@@ -15,10 +15,34 @@ const labels = {
   failed: "Generation failed",
 };
 
+function duration(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}
+
+function SamplingProgress({ completed, total, etaSeconds }: NonNullable<ImageJob["sampling"]>) {
+  if (!Number.isInteger(completed) || !Number.isInteger(total) || completed < 1 || completed > total || total > 50) return null;
+  const label = `${completed} of ${total} sampling steps`;
+  const showEta = completed < total && etaSeconds != null && Number.isInteger(etaSeconds) && etaSeconds > 0;
+  return <div className="image-sampling">
+    <span>{label}</span>
+    <progress value={completed} max={total} aria-label="Sampling progress" aria-valuetext={label} />
+    {showEta && <span>About {duration(etaSeconds)} left in sampling</span>}
+  </div>;
+}
+
 export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
   const setView = useAppStore((state) => state.setActiveView);
+  const panel = useRef<HTMLElement>(null);
+  const active = imageRunning(job);
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
+
+  useEffect(() => {
+    if (active) panel.current?.scrollIntoView({ block: "nearest" });
+  }, [active, job.id]);
 
   async function stop() {
     setStopping(true);
@@ -31,11 +55,11 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
     }
   }
 
-  return <section className="image-job" aria-label="Latest image job">
+  return <section className="image-job" aria-label="Latest image job" ref={panel}>
     <div>
-      {imageRunning(job) && <LoaderCircle size={16} className="spin" />}
+      {active && <LoaderCircle size={16} className="spin" />}
       <strong role="status">{labels[job.phase]}</strong>
-      <span>{name ?? "CPU"} · {job.elapsedSeconds}s · Seed {job.seed}</span>
+      <span>{name ?? "CPU"} · {duration(job.elapsedSeconds)} · Seed {job.seed}</span>
       {job.phase === "completed" && <button type="button" className="secondary-button" onClick={() => setView("gallery")}>
         <Images size={15} /> Open Gallery
       </button>}
@@ -44,6 +68,7 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
           <Square size={15} />
         </button>}
     </div>
+    {job.phase === "running" && job.sampling && <SamplingProgress {...job.sampling} />}
     {(job.error || error) && <p role="alert">{job.error || error}</p>}
     {job.phase === "completed" && <ImagePreview id={job.id} />}
     {job.path && <p className="image-path">{job.path}</p>}

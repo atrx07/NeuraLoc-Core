@@ -43,7 +43,7 @@ Status: in progress. The signed offline development catalog is browsable in Mode
 
 ## Phase 5: Images
 
-Status: in progress. The Images workspace imports, inspects, searches, rechecks and removes records for local single-file SD 1.x and SDXL base safetensors candidates. The pinned Windows CPU package passes CLI build, option and device checks. Request validation, file identity rechecks and on-demand CPU RAM estimates are implemented. Experimental single-image CPU jobs include launch checks, cancellation, stage reporting, validated output and preview. Gallery supports persistent image browsing, bounded thumbnails and settings reuse. Real-checkpoint acceptance and peak RAM calibration remain open. Phase 4 desktop acceptance is deferred.
+Status: in progress. The Images workspace imports, inspects, searches, rechecks and removes records for local single-file SD 1.x and SDXL base safetensors candidates. The pinned Windows CPU package passes CLI build, option and device checks. Request validation, file identity rechecks and on-demand CPU RAM estimates are implemented. Experimental single-image CPU jobs include launch checks, cancellation, stage reporting, sampling progress with optional time estimates, validated output and preview. Gallery supports persistent image browsing, bounded thumbnails and settings reuse. Real-checkpoint acceptance and peak RAM calibration remain open. Phase 4 desktop acceptance is deferred.
 
 - stable-diffusion.cpp adapter and CUDA/Vulkan/CPU routing.
 - Generation controls, cancellation, metadata, gallery, reuse.

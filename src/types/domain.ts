@@ -94,6 +94,7 @@ export interface ImageJob {
   modelId: string;
   phase: "preparing" | "running" | "cancelling" | "saving" | "completed" | "cancelled" | "failed";
   elapsedSeconds: number;
+  sampling: { completed: number; total: number; etaSeconds: number | null } | null;
   seed: number;
   path: string | null;
   error: string | null;

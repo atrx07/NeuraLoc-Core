@@ -118,7 +118,8 @@ In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Cho
 1. Stop any loaded Chat model. Install the image runtime above and import a trusted single-file SD 1.x checkpoint in **Images**.
 2. Open its memory icon. Try `A red ceramic cup on a white table`, 512 x 512, 8 steps, CFG 7 and seed 42.
 3. Select **Check CPU fit**. If RAM is sufficient, select **Generate image**. The app checks the package, file and RAM again. An unavailable or over-budget reading blocks launch.
-4. Switch to Hardware and back. The job shows its stage and elapsed time. On success check the preview and saved PNG path. Run again and use **Stop generation** before saving to check cancellation.
+4. Switch to Hardware and back. The job shows its stage and elapsed time. As the CPU runtime reports sampling steps, the bar shows the completed count and an estimate of sampling time left when available. PNG processing and saving follow the last step.
+5. Wait for **Image saved** and check the preview and saved path. Run again and use **Stop generation** before saving to check cancellation.
 
 The CPU runtime generates one image at a time. The fixture and simulated UI flows passed. A real SD checkpoint run is still pending. See [Development](DEVELOPMENT.md) for the opt-in local test.
 
