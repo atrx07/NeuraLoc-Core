@@ -26,7 +26,7 @@ import type {
   ImagePage,
   ImagePreflight,
   ImageRequest,
-  VulkanDevice,
+  DetectedVulkanDevice,
   ImportModelOutcome,
   ModelDownload,
   ModelFitEstimate,
@@ -137,8 +137,8 @@ export const bridge = {
     return isTauri() ? invoke<ImageCheckpoint[]>("list_image_checkpoints") : [];
   },
 
-  async listImageVulkanDevices(): Promise<VulkanDevice[]> {
-    return isTauri() ? invoke<VulkanDevice[]>("list_image_vulkan_devices") : [];
+  async listImageVulkanDevices(): Promise<DetectedVulkanDevice[]> {
+    return isTauri() ? invoke<DetectedVulkanDevice[]>("list_image_vulkan_devices") : [];
   },
 
   async getImageJob(): Promise<ImageJob | null> {

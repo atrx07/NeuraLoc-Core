@@ -5,6 +5,11 @@ import { refreshedTarget } from "./ImageDevicePicker";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("image runtimes", () => {
+  it("keeps detected memory out of the device sent for preflight and launch", () => {
+    const gpu = { index: 1, name: "GPU", vram: { totalBytes: 4096, freeBytes: 2048 } };
+    expect(refreshedTarget(gpu, [gpu])).toEqual({ device: { index: 1, name: "GPU" }, ready: true });
+  });
+
   it("keeps CPU until the user chooses a GPU, including when detection fails", () => {
     const cpu = { device: null, ready: true };
     expect(refreshedTarget(null, [{ index: 0, name: "GPU" }])).toEqual(cpu);

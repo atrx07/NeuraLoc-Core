@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CircuitBoard, LoaderCircle, RefreshCw } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
-import type { VulkanDevice } from "../../types/domain";
+import type { DetectedVulkanDevice, VulkanDevice } from "../../types/domain";
 
 export interface ImageTarget {
   device: VulkanDevice | null;
@@ -11,7 +11,8 @@ export interface ImageTarget {
 
 export function refreshedTarget(device: VulkanDevice | null, devices: VulkanDevice[]): ImageTarget {
   const ready = !device || devices.some((d) => d.index === device.index && d.name === device.name);
-  return { device, ready };
+  // Discovery can include telemetry. Only the selected identity belongs in a request.
+  return { device: device && { index: device.index, name: device.name }, ready };
 }
 
 export function ImageDevicePicker({ target, onChange, running }: {
@@ -19,7 +20,7 @@ export function ImageDevicePicker({ target, onChange, running }: {
   onChange: (target: ImageTarget) => void;
   running: boolean;
 }) {
-  const [devices, setDevices] = useState<VulkanDevice[]>([]);
+  const [devices, setDevices] = useState<DetectedVulkanDevice[]>([]);
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState("");
   const setView = useAppStore((s) => s.setActiveView);
@@ -52,7 +53,7 @@ export function ImageDevicePicker({ target, onChange, running }: {
     const selected = value === "cpu" ? null : devices.find((d) => String(d.index) === value);
     if (selected === undefined) return;
     setError("");
-    onChange({ device: selected, ready: true });
+    onChange(refreshedTarget(selected, devices));
   }
 
   if (running) return null;

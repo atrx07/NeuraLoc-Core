@@ -441,6 +441,7 @@ fn gallery_reopens_memory_reports_with_or_without_a_peak() {
         let memory = ImageMemory {
             estimated_ram_bytes: 8 << 30,
             peak_working_set_bytes: peak,
+            vram: None,
         };
         let params =
             repository::ImageParameters::new(&request(), "Fixture".into(), 0, Some(memory));
@@ -591,6 +592,98 @@ fn gallery_pages_tied_timestamps_and_isolates_malformed_metadata() {
     assert_eq!(last.items[0].id, Uuid::from_u128(1).to_string());
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "requires a uniquely named NVIDIA GPU and NEURALOC_SD_VULKAN_ZIP"]
+async fn samples_nvidia_memory_during_an_owned_image_fixture() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let archive = std::env::var("NEURALOC_SD_VULKAN_ZIP").unwrap();
+    let jobs = app.images.clone();
+    let backend = ImageBackend::Vulkan;
+    jobs.packages
+        .install_offline(backend.package_id(), &archive)
+        .await
+        .unwrap();
+    let runtime = jobs.packages.acquire_image(backend).await.unwrap();
+    let detected = vram::detect(&jobs.processes, runtime.devices.clone()).await;
+    let rows = serde_json::to_value(&detected).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert!(rows
+        .iter()
+        .filter(|row| !row["name"].as_str().unwrap().starts_with("NVIDIA "))
+        .all(|row| row["vram"].is_null()));
+    let row = rows
+        .iter()
+        .find(|row| !row["vram"].is_null())
+        .expect("no matching adapter");
+    let device = runtime
+        .devices
+        .iter()
+        .find(|device| device.index == row["index"].as_u64().unwrap() as u8)
+        .unwrap();
+    let mut input = request();
+    input.vulkan_device = Some(device.clone());
+    let gpu = vram::Adapter::at_launch(&jobs.processes, &runtime.devices, Some(device))
+        .await
+        .unwrap();
+    let snapshot = app.hardware.refresh().await.unwrap();
+    assert!(snapshot.devices.iter().any(
+        |d| d.name == device.name && d.memory_total_bytes == row["vram"]["totalBytes"].as_u64()
+    ));
+    drop(runtime);
+    let started = jobs.begin(&input).unwrap();
+    let id = started.id;
+    app.processes
+        .run_test_with_cleanup(async move {
+            let stage = output::Stage::new(&jobs.data, id).unwrap();
+            stage.prompts("sample-vram", "").unwrap();
+            jobs.advance(Phase::Running).unwrap();
+            let process = jobs
+                .processes
+                .spawn_image(
+                    &std::env::current_exe().unwrap(),
+                    &[
+                        "--exact".into(),
+                        "images::tests::image_child".into(),
+                        "--nocapture".into(),
+                    ],
+                    &stage.directory,
+                    jobs.progress_reader(id, 1),
+                )
+                .await
+                .unwrap();
+            let memory = jobs
+                .wait(&process, 2 << 30, Duration::from_secs(12), Some(&gpu))
+                .await
+                .unwrap();
+            let live = serde_json::to_value(jobs.status().unwrap()).unwrap();
+            let report = &live["memory"]["vram"];
+            println!("Image device probe {report}");
+            assert!(report["samples"].as_u64().unwrap() >= 2);
+            assert!(report["lowestFreeBytes"].is_u64());
+            assert!(!live.to_string().contains("location"));
+            jobs.advance(Phase::Saving).unwrap();
+            let params =
+                repository::ImageParameters::new(&input, "Test".into(), started.seed, Some(memory));
+            jobs.finish(stage.publish(&jobs.database, &params));
+        })
+        .await;
+    app.engine_packages
+        .uninstall(backend.package_id())
+        .await
+        .unwrap();
+    let saved = serde_json::to_value(app.images.status().unwrap()).unwrap();
+    drop(app);
+    let reopened = AppState::new(&dir.0).unwrap();
+    let page = serde_json::to_value(reopened.images.list(0).unwrap()).unwrap();
+    assert_eq!(
+        page["items"][0]["parameters"]["memory"]["vram"],
+        saved["memory"]["vram"]
+    );
+    assert!(reopened.images.preview(id, false).is_ok());
+}
+
 #[test]
 fn image_child() {
     if !std::env::current_dir()
@@ -607,6 +700,9 @@ fn image_child() {
     std::io::Write::flush(&mut std::io::stdout()).unwrap();
     if prompt == "wait" {
         std::thread::sleep(Duration::from_secs(20));
+    }
+    if prompt == "sample-vram" {
+        std::thread::sleep(Duration::from_millis(3200));
     }
     // Touch resident pages in a real owned child without needing a model.
     let pages = vec![42u8; 8 * 1024 * 1024];
@@ -675,7 +771,7 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                 } else {
                     Duration::from_secs(5)
                 };
-                let result = jobs.wait(&process, 2 << 30, limit).await;
+                let result = jobs.wait(&process, 2 << 30, limit, None).await;
                 assert!(jobs.processes.logs(&process.id).await.is_empty());
                 if mode == "success" {
                     let memory = result.unwrap();

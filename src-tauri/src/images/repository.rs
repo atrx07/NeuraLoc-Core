@@ -59,6 +59,10 @@ impl ImageParameters {
     fn valid(&self) -> bool {
         Uuid::parse_str(&self.model_id).is_ok()
             && !self.model_name.is_empty()
+            && self
+                .memory
+                .and_then(|m| m.vram)
+                .is_none_or(|report| self.vulkan_device.is_some() && report.valid())
             && match (&self.backend, &self.vulkan_device) {
                 (ImageBackend::Cpu, None) => true,
                 (ImageBackend::Vulkan, Some(device)) => VulkanDevice::valid_name(&device.name),

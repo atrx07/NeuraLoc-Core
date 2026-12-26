@@ -311,7 +311,7 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `update_settings` | typed patch | validated settings |
 | `list_models` | none | language model summaries only |
 | `list_image_checkpoints` | none | image checkpoint summaries |
-| `list_image_vulkan_devices` | none | indexed Vulkan devices from the verified image CLI |
+| `list_image_vulkan_devices` | none | indexed Vulkan devices with optional GPU-wide free and total bytes |
 | `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` system RAM estimate for either runtime |
 | `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
 | `get_image_job` | none | latest status with stage, elapsed seconds, optional sampling progress and memory readings, or null |
@@ -393,6 +393,8 @@ The progress decoder reads the [pinned CLI's console format](https://github.com/
 After launch, `memory` records the RAM estimate used for admission. On Windows the job duplicates the owned child handle before handing the child to its supervisor. It reads the operating system's [peak working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) while polling the process and once more on normal exit. The job keeps the highest successful read. If no reading succeeds, `peakWorkingSetBytes` stays null. The handle is released with the job and never enters process history.
 
 When `vulkanDevice` is absent or null the worker uses the CPU package. Otherwise the worker verifies the Vulkan package and checks the requested index and name against its fresh probe before opening the checkpoint. A mismatch fails the job. Only the numeric index enters the fixed backend argument. See HARDWARE_ACCELERATION.md for the memory policy.
+
+Discovery can return `vram` with the free and total memory of a uniquely matched NVIDIA GPU. Only the name and index go back in a request. During launch the worker obtains a fresh reading. Optional `memory.vram` stores total bytes, free bytes at launch, the lowest free bytes sampled while running and the count of successful in-job samples. A job with no subsequent samples keeps a null minimum. Sampling runs alongside the job check so cancellation stays responsive. PCI addresses never reach IPC or SQLite.
 
 The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The image repository inserts the job ID, generation parameters, model name/ID, memory report and package ID into `outputs`. It excludes both prompts. A failed insert removes the published file. Older rows without a memory report still open.
 

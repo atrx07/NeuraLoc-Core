@@ -79,6 +79,12 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::pr
 
 The Vulkan tests check indexed devices, package locking, altered files, edited inventory, uninstall and child cleanup. A CPU-only result fails Vulkan verification. The second command exercises the CLI options with `--list-devices` on each detected index and simulates a device change before model access.
 
+With a uniquely named NVIDIA Vulkan device and `nvidia-smi.exe` in the Windows system directory, the following opt-in check uses the same Vulkan ZIP. It compares the device reading with Hardware, samples GPU-wide free memory during a short test process, saves a fixture PNG and reopens its Gallery report. It uses no checkpoint and measures no model allocations.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::samples_nvidia_memory -- --ignored --nocapture
+```
+
 ### Local SD 1.x acceptance test
 
 On Windows x64, set both environment variables to existing files. Use a trusted single-file SD 1.x checkpoint and the pinned runtime archive linked in the README. This opt-in test uses a temporary application directory and leaves the supplied files alone. It performs no downloads.

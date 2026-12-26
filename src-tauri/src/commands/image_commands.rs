@@ -1,8 +1,8 @@
 use crate::{
     app_state::AppState,
-    engine_packages::{ImageBackend, VulkanDevice},
+    engine_packages::ImageBackend,
     errors::{AppError, IpcError},
-    images::{ImagePage, ImageStatus},
+    images::{vram, ImagePage, ImageStatus},
     models::ImageRequest,
 };
 use tauri::State;
@@ -12,12 +12,12 @@ static PREVIEW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new
 #[tauri::command]
 pub async fn list_image_vulkan_devices(
     state: State<'_, AppState>,
-) -> Result<Vec<VulkanDevice>, IpcError> {
+) -> Result<Vec<vram::DetectedDevice>, IpcError> {
     let runtime = state
         .engine_packages
         .acquire_image(ImageBackend::Vulkan)
         .await?;
-    Ok(runtime.devices)
+    Ok(vram::detect(&state.processes, runtime.devices).await)
 }
 
 #[tauri::command]

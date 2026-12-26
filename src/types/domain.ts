@@ -94,9 +94,21 @@ export interface VulkanDevice {
   name: string;
 }
 
+export interface DetectedVulkanDevice extends VulkanDevice {
+  vram?: { totalBytes: number; freeBytes: number };
+}
+
+export interface ImageVram {
+  totalBytes: number;
+  freeAtLaunchBytes: number;
+  lowestFreeBytes: number | null;
+  samples: number;
+}
+
 export interface ImageMemory {
   estimatedRamBytes: number;
   peakWorkingSetBytes: number | null;
+  vram?: ImageVram;
 }
 
 export interface ImageJob {

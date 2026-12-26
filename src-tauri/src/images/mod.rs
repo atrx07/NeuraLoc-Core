@@ -1,6 +1,7 @@
 mod output;
 mod progress;
 mod repository;
+pub(crate) mod vram;
 pub use repository::ImagePage;
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,8 @@ impl Phase {
 struct ImageMemory {
     estimated_ram_bytes: u64,
     peak_working_set_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vram: Option<vram::VramReport>,
 }
 
 #[derive(Clone, Serialize)]
@@ -259,6 +262,13 @@ impl ImageJobs {
         let runtime = self.packages.acquire_image(request.backend()).await?;
         self.advance(Phase::Preparing)?;
         let route = route_arguments(request.vulkan_device.as_ref(), &runtime.devices)?;
+        let gpu = vram::Adapter::at_launch(
+            &self.processes,
+            &runtime.devices,
+            request.vulkan_device.as_ref(),
+        )
+        .await;
+        self.advance(Phase::Preparing)?;
         let models = Arc::clone(&self.models);
         let (request, (file, estimate)) = tokio::task::spawn_blocking(move || {
             models
@@ -281,7 +291,12 @@ impl ImageJobs {
             )
             .await?;
         let memory = self
-            .wait(&process, estimate, Duration::from_secs(30 * 60))
+            .wait(
+                &process,
+                estimate,
+                Duration::from_secs(30 * 60),
+                gpu.as_ref(),
+            )
             .await?;
         self.advance(Phase::Saving)?;
         let parameters = repository::ImageParameters::new(
@@ -301,12 +316,17 @@ impl ImageJobs {
         process: &SpawnedProcess,
         estimate: u64,
         limit: Duration,
+        gpu: Option<&vram::Adapter>,
     ) -> AppResult<ImageMemory> {
         let started = Instant::now();
         let mut memory = ImageMemory {
             estimated_ram_bytes: estimate,
             peak_working_set_bytes: None,
+            vram: gpu.map(vram::Adapter::report),
         };
+        let sample = vram::Adapter::sample(&self.processes, gpu);
+        tokio::pin!(sample);
+        let mut free = None;
         loop {
             let summary = self
                 .processes
@@ -318,6 +338,11 @@ impl ImageJobs {
             memory.peak_working_set_bytes = memory
                 .peak_working_set_bytes
                 .max(process.peak_working_set_bytes());
+            if !summary.state.is_terminal() {
+                if let (Some(report), Some(bytes)) = (&mut memory.vram, free.take()) {
+                    report.record(bytes);
+                }
+            }
             let cancelled = {
                 let mut current = self.current.lock();
                 let job = current.as_mut().expect("active image job");
@@ -343,7 +368,13 @@ impl ImageJobs {
                     summary.exit_code
                 )));
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {},
+                reading = &mut sample => {
+                    free = reading;
+                    sample.set(vram::Adapter::sample(&self.processes, gpu));
+                }
+            }
         }
     }
 }

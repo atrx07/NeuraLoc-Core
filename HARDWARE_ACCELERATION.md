@@ -68,6 +68,12 @@ The Vulkan route passes `--backend vulkanN --auto-fit off --max-vram -1` to the 
 
 On Windows each image job records the launch estimate and the highest available working set reported by the CLI process's [Windows memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters). The working set measures resident pages in that process. It excludes the desktop app and dedicated VRAM and cannot establish total memory demand under paging. Historical readings are for comparison only. Every launch checks available memory again.
 
+### GPU-wide memory readings for images
+
+On Windows, the optional [NVIDIA driver query](https://docs.nvidia.com/deploy/nvidia-smi/#fb-memory-usage) reports free and total frame buffer memory. Images pairs a GPU only when its name matches exactly once in both the Vulkan and NVIDIA lists. Vulkan and driver indices can differ. The worker checks the PCI location, name and total on later readings. A changed adapter or invalid reading contributes no sample.
+
+After a fresh launch reading, the worker waits one second between queries. Each reading has a one-second deadline. The lowest observed free memory includes activity from every application and can miss short peaks. These readings cannot determine how much memory the image process allocated. Availability and sampling results never affect admission or device selection.
+
 ### Fit score
 
 Hard incompatibility yields `Not recommended`. Otherwise:
