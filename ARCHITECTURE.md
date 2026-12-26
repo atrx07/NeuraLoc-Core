@@ -397,7 +397,9 @@ ImageJobs owns one in-memory job. Rust reserves the runtime while Chat is unload
 
 The progress decoder reads the [pinned CLI's console format](https://github.com/leejet/stable-diffusion.cpp/blob/master-1283-9c4cbc6/src/core/console_output.cpp). It accepts only increasing sampling counts for the running job and the requested total. `sampling` stays null until a complete frame arrives. It then carries `completed`, `total` and optional `etaSeconds` for sampling only. The last step leaves decoding, validation and PNG publication outstanding. Only successful publication marks a job complete.
 
-After launch, `memory` records the RAM estimate used for admission. On Windows the job duplicates the owned child handle before handing the child to its supervisor. It reads the operating system's [peak working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) while polling the process and once more on normal exit. The job keeps the highest successful read. If no reading succeeds, `peakWorkingSetBytes` stays null. The handle is released with the job and never enters process history.
+The worker stores the admission check in `memory.ramAtLaunch`. It captures the checkpoint family, weights, activations, workspace, available RAM, system reserve and usable RAM from the same sample as `estimatedRamBytes`. Gallery checks that the components sum to the estimate, the reserve leaves the reported budget, the job fits that budget and any Vulkan totals agree with the saved buffer costs. It uses the stored amounts so later changes to planning coefficients leave old reports intact. Older rows may omit the launch breakdown.
+
+The process measurement is independent of that estimate. On Windows the job duplicates the owned child handle before handing the child to its supervisor. It reads the operating system's [peak working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) while polling the process and once more on normal exit. The job keeps the highest successful read. If no reading succeeds, `peakWorkingSetBytes` stays null. The handle is released with the job and never enters process history.
 
 When `vulkanDevice` is absent or null the worker uses the CPU package. Otherwise the worker verifies the Vulkan package and checks the requested index and name against its fresh probe before opening the checkpoint. A mismatch fails the job. Only the numeric index enters the fixed backend argument. See HARDWARE_ACCELERATION.md for the memory policy.
 
@@ -414,6 +416,8 @@ Each job stages prompts and CLI output beside the Gallery in `outputs/.pending-i
 Two background workers at most decode previews concurrently. They check the saved dimensions and re-encode the pixels for binary IPC. Thumbnail requests average 2 × 2 or 4 × 4 blocks in place, preserving aspect ratio and limiting the longer side to 256 pixels. No thumbnail files are written. The renderer releases blob URLs on navigation. Settings reuse opens an editable form for the original ready model and requires a new prompt and CPU preflight.
 
 The Gallery PNG download reuses the full preview's blob URL after the image loads. Navigation immediately disables the link until the next image is ready. The separate version 1 JSON export uses the typed settings from the selected record and remains available if its PNG cannot be loaded. Both filenames use dimensions and seed.
+
+The memory report replaces the visible preview and details while keeping the loaded PNG available on return. It projects the selected row into a separate version 1 `image-memory` document using an explicit field list at every level. The preview and download use the same JSON string. Missing readings serialize as `null`. The filename uses the backend and dimensions. Navigating drops the report and returns to image details.
 
 ## Image checkpoint indexing
 

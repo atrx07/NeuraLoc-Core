@@ -158,14 +158,16 @@ After launch, compare **Estimated RAM** with **Peak working set** in Image Studi
 
 For supported NVIDIA GPUs, **VRAM across all apps** shows free memory at launch and the lowest free amount observed during generation. Gallery saves these readings and the sample count. Other apps can change the readings, and short peaks may fall between samples. A short job may finish with only a launch reading.
 
-The app runs one image job at a time. The CPU and Vulkan packages passed their model-free checks. Real SD checkpoint runs are still pending on both routes. See [Development](DEVELOPMENT.md) for the opt-in local test.
+The app runs one image job at a time. The CPU and Vulkan packages passed their model-free checks. Real SD checkpoint runs are still pending on both routes. See [Development](DEVELOPMENT.md) for the opt-in SD 1.x and SDXL base tests.
 
 ### Browse saved images
 
 Open **Gallery** from the sidebar or a completed image job. The newest images appear first, 12 per page. Select a thumbnail to inspect the PNG, checkpoint, seed, dimensions, steps, CFG scale, sampler, runtime, selected Vulkan device if applicable, and saved path. Use the left and right arrow keys to move within the page and Esc to close.
 
 - **Save PNG** downloads the full-resolution image shown in the viewer. The app strips embedded text and metadata. The link becomes available once the full preview loads.
-- **Settings JSON** downloads the checkpoint name, runtime, backend, sampler, dimensions, steps, guidance scale and seed. Both exports share a filename based on dimensions and seed. The JSON omits prompts, file paths, local IDs, device names, device indices and memory readings. Settings can still be exported when the original PNG is missing.
+- **Settings JSON** downloads the checkpoint name, runtime, backend, sampler, dimensions, steps, guidance scale and seed. The PNG and settings filenames share the dimensions and seed. The JSON omits prompts, file paths, local IDs, device names, device indices and memory readings. Settings can still be exported when the original PNG is missing.
+- **Memory report** compares the usable RAM at launch, the estimate and the runtime’s peak working set. For new images, it also shows how much of the estimate came from weights, activations and workspace. Vulkan reports include any saved estimates and GPU-wide readings. Older records may have fewer readings or no report.
+- Review the **JSON preview** before choosing **Save memory JSON**. The file includes dimensions, steps, backend, memory figures and the checkpoint family when recorded. It omits prompts, seed, filenames, paths, local IDs and device identifiers. **Back to image** returns to the same record.
 - **Reuse settings** opens the original indexed checkpoint in Image Studio. Select a GPU again if you want Vulkan. Enter a new prompt and select **Check RAM** before generating. Gallery leaves both prompt fields blank.
 
 Files stay under `outputs/images` in app data. The Gallery index survives restarts. If a PNG is missing or unreadable, its record stays visible. Restore the original file at the displayed path and select **Refresh Gallery**. Gallery only lists images saved by the desktop app.

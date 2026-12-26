@@ -100,9 +100,11 @@ With a uniquely named NVIDIA Vulkan device and `nvidia-smi.exe` in the Windows s
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::samples_nvidia_memory -- --ignored --nocapture
 ```
 
-### Local SD 1.x acceptance test
+### Local SD 1.x and SDXL base acceptance tests
 
-On Windows x64, set both environment variables to existing files. Use a trusted single-file SD 1.x checkpoint and the pinned runtime archive linked in the README. This opt-in test uses a temporary application directory and leaves the supplied files alone. It performs no downloads.
+On Windows x64, use a trusted single-file checkpoint and the matching pinned runtime ZIP from the README. Run one test at a time. These opt-in tests use temporary application directories, read the supplied files and perform no downloads. The default size is 512 × 512 for SD 1.x and 1024 × 1024 for SDXL base. To try a smaller size, set `$env:NEURALOC_TEST_IMAGE_SIZE="448x448"` before the test. Each side must be 256–1024 in increments of 64. Set `$env:NEURALOC_TEST_IMAGE_SIZE=$null` to restore the family default.
+
+For SD 1.x on CPU, set both paths to existing files.
 
 ```powershell
 $env:NEURALOC_SD_CPU_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-cpu-x64.zip"
@@ -117,13 +119,33 @@ $env:NEURALOC_TEST_VULKAN_INDEX="0"
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1_vulkan -- --ignored --exact --nocapture
 ```
 
-The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. For Vulkan, it also compares the preflight and launch estimates. The test removes its temporary output and checks that no owned child is left running.
+For SDXL base, set the checkpoint path and the corresponding ZIP variable from **Image runtime device checks**. Choose the CPU or Vulkan command. Vulkan also requires the device index above.
+
+```powershell
+$env:NEURALOC_TEST_SDXL="C:\path\to\sdxl-base.safetensors"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sdxl -- --ignored --exact --nocapture
+```
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sdxl_vulkan -- --ignored --exact --nocapture
+```
+
+Each test checks the imported family and uses normal memory admission. It checks 8/8 sampling steps and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. The output includes the preflight, launch budget, Windows peak working set, any Vulkan estimates and available GPU-wide readings. The test verifies that the completed job's memory fields survive publication and restart. It also checks for leftover children and removes its temporary output.
+
+To check both families, supported dimensions and Gallery report handling using fixtures only, run the following commands.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::local_checkpoint_trials
+npm.cmd test -- src/features/gallery
+```
 
 ### Gallery desktop checks
 
 In a disposable profile, open a saved image and use **Save PNG** and **Settings JSON**. Compare the decoded PNG pixels and dimensions with the full original, and check that embedded text is absent. Check the exported settings against the displayed values, including seed zero. Verify that the JSON excludes paths, IDs, prompts and memory figures.
 
-Use the arrow keys from an export link to move among valid, missing and invalid records. A missing file still permits settings export. An invalid record offers neither download. Move back with the keyboard, verify the new PNG link and press Esc. Repeat at the minimum desktop size of 900 × 620.
+For an image with memory data, open **Memory report**. Compare the displayed budget with available RAM minus the system reserve. Verify that **Save memory JSON** matches the exact preview and excludes paths, names, IDs, prompts and seed. Check that **Back to image** preserves the loaded PNG. An older record can have a peak without a launch breakdown. A record without memory should have no report button.
+
+Use the arrow keys from an export link to move among valid, missing and invalid records. A missing file still permits settings and any saved memory export. An invalid record offers no downloads. Move back with the keyboard, verify the new PNG link and press Esc. Repeat at the minimum desktop size of 900 × 620.
 
 ## Packaging
 
