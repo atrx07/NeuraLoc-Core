@@ -34,6 +34,18 @@ pub(crate) struct ImageVramEstimate {
     reserve_bytes: u64,
 }
 
+impl ImageVramEstimate {
+    pub(crate) fn valid_for(self, ram: u64) -> bool {
+        // Each scenario leaves out one weight copy. Their sum includes the
+        // buffers twice. Check saved values before exposing them to JavaScript.
+        (1..(1_u64 << 53)).contains(&ram)
+            && self.stored_total_bytes < ram
+            && self.fp32_total_bytes < ram
+            && self.stored_total_bytes + self.fp32_total_bytes > ram
+            && self.reserve_bytes == GIB
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreflight {

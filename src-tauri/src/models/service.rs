@@ -118,12 +118,15 @@ impl ModelService {
         self.check_image(request).map(|(_, report)| report)
     }
 
-    pub fn admit_image(&self, request: &ImageRequest) -> AppResult<(GrantedModelFile, u64)> {
+    pub fn admit_image(
+        &self,
+        request: &ImageRequest,
+    ) -> AppResult<(GrantedModelFile, ImagePreflight)> {
         let (file, report) = self.check_image(request)?;
         if report.fit == crate::scheduler::resource_policy::FitLabel::NotRecommended {
             return Err(AppError::Engine("Insufficient available RAM after the system reserve. Free memory or reduce the resolution.".into()));
         }
-        Ok((file, report.estimated_ram_bytes))
+        Ok((file, report))
     }
 
     fn check_image(&self, request: &ImageRequest) -> AppResult<(GrantedModelFile, ImagePreflight)> {

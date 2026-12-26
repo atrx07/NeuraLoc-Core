@@ -28,6 +28,21 @@ fn request() -> ImageRequest {
     }
 }
 
+fn fixture_estimate(input: &ImageRequest) -> ImagePreflight {
+    ImagePreflight::estimate(
+        "SD 1.x",
+        256 << 20,
+        512 << 20,
+        (input.width, input.height),
+        input.vulkan_device.is_some(),
+        &crate::hardware::MemoryInfo {
+            total_bytes: 16 << 30,
+            available_bytes: 10 << 30,
+        },
+    )
+    .unwrap()
+}
+
 fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
     let stage = output::Stage::new(&app.images.data, id).unwrap();
     fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
@@ -124,6 +139,7 @@ async fn exercise_sd1(index: Option<u8>) {
                 assert!(status.error.is_none(), "{:?}", status.error);
                 let memory = status.memory.unwrap();
                 assert_eq!(preflight.estimated_ram_bytes, memory.estimated_ram_bytes);
+                assert_eq!(preflight.vram_estimate, memory.vram_estimate);
                 eprintln!(
                     "Elapsed {} s, launch estimate {} bytes, peak working set {:?} bytes",
                     status.elapsed_seconds,
@@ -431,6 +447,72 @@ fn recovery_skips_unowned_stages_and_never_recurses_into_user_content() {
 }
 
 #[test]
+fn gallery_reopens_vulkan_estimates_without_telemetry_and_accepts_pre_estimate_history() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let mut input = request();
+    input.vulkan_device = Some(VulkanDevice {
+        index: 1,
+        name: "Fixture".into(),
+    });
+    let memory = ImageMemory::at_launch(&fixture_estimate(&input), None);
+    assert!(memory.vram.is_none() && memory.vram_estimate.is_some());
+    let id = Uuid::new_v4();
+    let stage = output::Stage::new(&dir.0, id).unwrap();
+    fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
+    let params = repository::ImageParameters::new(&input, "Fixture".into(), 0, Some(memory));
+    stage.publish(&app.database, &params).unwrap();
+    drop(app);
+
+    let app = AppState::new(&dir.0).unwrap();
+    let saved = repository::get(&app.database, &dir.0, id)
+        .unwrap()
+        .parameters
+        .unwrap();
+    assert_eq!(saved.memory.unwrap().vram_estimate, memory.vram_estimate);
+    let mut old = serde_json::to_value(saved).unwrap();
+    old["memory"]
+        .as_object_mut()
+        .unwrap()
+        .remove("vramEstimate");
+    app.database
+        .connection()
+        .execute(
+            "UPDATE outputs SET metadata_json=?1 WHERE id=?2",
+            rusqlite::params![old.to_string(), id.to_string()],
+        )
+        .unwrap();
+    let previous = repository::get(&app.database, &dir.0, id)
+        .unwrap()
+        .parameters
+        .unwrap();
+    assert!(previous.memory.unwrap().vram_estimate.is_none());
+}
+
+#[test]
+fn saved_vram_estimates_reject_inconsistent_numbers_and_cpu_jobs() {
+    let mut input = request();
+    input.vulkan_device = Some(VulkanDevice {
+        index: 0,
+        name: "Fixture".into(),
+    });
+    let memory = ImageMemory::at_launch(&fixture_estimate(&input), None);
+    assert!(memory.valid_for(ImageBackend::Vulkan));
+    assert!(!memory.valid_for(ImageBackend::Cpu));
+    for (field, value) in [
+        ("reserveBytes", 0),
+        ("storedTotalBytes", u64::MAX),
+        ("fp32TotalBytes", 1),
+        ("fp32TotalBytes", 1 << 53),
+    ] {
+        let mut json = serde_json::to_value(memory).unwrap();
+        json["vramEstimate"][field] = value.into();
+        let changed: ImageMemory = serde_json::from_value(json).unwrap();
+        assert!(!changed.valid_for(ImageBackend::Vulkan));
+    }
+}
+
+#[test]
 fn gallery_reopens_memory_reports_with_or_without_a_peak() {
     let dir = Directory::new();
     let app = AppState::new(&dir.0).unwrap();
@@ -441,6 +523,7 @@ fn gallery_reopens_memory_reports_with_or_without_a_peak() {
         let memory = ImageMemory {
             estimated_ram_bytes: 8 << 30,
             peak_working_set_bytes: peak,
+            vram_estimate: None,
             vram: None,
         };
         let params =
@@ -654,11 +737,17 @@ async fn samples_nvidia_memory_during_an_owned_image_fixture() {
                 .await
                 .unwrap();
             let memory = jobs
-                .wait(&process, 2 << 30, Duration::from_secs(12), Some(&gpu))
+                .wait(
+                    &process,
+                    &fixture_estimate(&input),
+                    Duration::from_secs(12),
+                    Some(&gpu),
+                )
                 .await
                 .unwrap();
             let live = serde_json::to_value(jobs.status().unwrap()).unwrap();
             let report = &live["memory"]["vram"];
+            assert!(live["memory"]["vramEstimate"]["storedTotalBytes"].is_u64());
             println!("Image device probe {report}");
             assert!(report["samples"].as_u64().unwrap() >= 2);
             assert!(report["lowestFreeBytes"].is_u64());
@@ -771,11 +860,14 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                 } else {
                     Duration::from_secs(5)
                 };
-                let result = jobs.wait(&process, 2 << 30, limit, None).await;
+                let result = jobs
+                    .wait(&process, &fixture_estimate(&request), limit, None)
+                    .await;
                 assert!(jobs.processes.logs(&process.id).await.is_empty());
                 if mode == "success" {
                     let memory = result.unwrap();
                     assert_eq!(memory.estimated_ram_bytes, 2 << 30);
+                    assert!(memory.vram_estimate.is_none());
                     #[cfg(windows)]
                     assert!(memory
                         .peak_working_set_bytes

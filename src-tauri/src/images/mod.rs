@@ -19,7 +19,9 @@ use crate::{
     engine_packages::{EnginePackageService, ImageBackend, VulkanDevice},
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
-    models::{ImageRequest, ModelService, IMAGE_VRAM_RESERVE_GIB},
+    models::{
+        ImagePreflight, ImageRequest, ImageVramEstimate, ModelService, IMAGE_VRAM_RESERVE_GIB,
+    },
     processes::{EngineLifecycle, ProcessManager, SpawnedProcess},
     storage::Database,
 };
@@ -51,7 +53,32 @@ struct ImageMemory {
     estimated_ram_bytes: u64,
     peak_working_set_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    vram_estimate: Option<ImageVramEstimate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     vram: Option<vram::VramReport>,
+}
+
+impl ImageMemory {
+    fn at_launch(estimate: &ImagePreflight, gpu: Option<&vram::Adapter>) -> Self {
+        Self {
+            estimated_ram_bytes: estimate.estimated_ram_bytes,
+            peak_working_set_bytes: None,
+            vram_estimate: estimate.vram_estimate,
+            vram: gpu.map(vram::Adapter::report),
+        }
+    }
+
+    fn valid_for(self, backend: ImageBackend) -> bool {
+        match backend {
+            ImageBackend::Cpu => self.vram.is_none() && self.vram_estimate.is_none(),
+            ImageBackend::Vulkan => {
+                self.vram.is_none_or(|report| report.valid())
+                    && self
+                        .vram_estimate
+                        .is_none_or(|estimate| estimate.valid_for(self.estimated_ram_bytes))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -293,7 +320,7 @@ impl ImageJobs {
         let memory = self
             .wait(
                 &process,
-                estimate,
+                &estimate,
                 Duration::from_secs(30 * 60),
                 gpu.as_ref(),
             )
@@ -314,16 +341,12 @@ impl ImageJobs {
     async fn wait(
         &self,
         process: &SpawnedProcess,
-        estimate: u64,
+        estimate: &ImagePreflight,
         limit: Duration,
         gpu: Option<&vram::Adapter>,
     ) -> AppResult<ImageMemory> {
         let started = Instant::now();
-        let mut memory = ImageMemory {
-            estimated_ram_bytes: estimate,
-            peak_working_set_bytes: None,
-            vram: gpu.map(vram::Adapter::report),
-        };
+        let mut memory = ImageMemory::at_launch(estimate, gpu);
         let sample = vram::Adapter::sample(&self.processes, gpu);
         tokio::pin!(sample);
         let mut free = None;

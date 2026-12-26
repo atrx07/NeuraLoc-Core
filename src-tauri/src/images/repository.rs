@@ -61,8 +61,7 @@ impl ImageParameters {
             && !self.model_name.is_empty()
             && self
                 .memory
-                .and_then(|m| m.vram)
-                .is_none_or(|report| self.vulkan_device.is_some() && report.valid())
+                .is_none_or(|memory| memory.valid_for(self.backend))
             && match (&self.backend, &self.vulkan_device) {
                 (ImageBackend::Cpu, None) => true,
                 (ImageBackend::Vulkan, Some(device)) => VulkanDevice::valid_name(&device.name),
