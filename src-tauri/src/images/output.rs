@@ -11,11 +11,14 @@ use crate::{
 };
 
 const MAX_PNG: u64 = 8 * 1024 * 1024;
+const STAGE_PREFIX: &str = ".pending-image-";
+const OWNER: &str = ".neuraloc-owner-v1";
 
 pub(super) struct Stage {
     pub directory: PathBuf,
     root: PathBuf,
     id: uuid::Uuid,
+    owner: Option<File>,
 }
 
 fn reject_link(path: &Path) -> AppResult<fs::Metadata> {
@@ -92,13 +95,30 @@ pub(super) fn preview(
 impl Stage {
     pub fn new(data: &Path, id: uuid::Uuid) -> AppResult<Self> {
         let root = output_root(data)?;
-        let directory = root.join(format!(".pending-{id}"));
+        // Keep staging beside the Gallery directory so recovery never scans saved PNGs.
+        let directory = root.with_file_name(format!("{STAGE_PREFIX}{id}"));
         fs::create_dir(&directory)?;
-        Ok(Self {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+            options.share_mode(FILE_SHARE_READ);
+        }
+        let file = options.open(directory.join(OWNER))?;
+        let stage = Self {
             directory,
             root,
             id,
-        })
+            owner: Some(file),
+        };
+        let mut owner = stage.owner.as_ref().expect("new stage has a marker");
+        owner.try_lock().map_err(std::io::Error::from)?;
+        // Only a complete, locked marker authorizes writing private prompt files.
+        owner.write_all(id.as_bytes())?;
+        owner.sync_all()?;
+        Ok(stage)
     }
 
     pub fn prompts(&self, prompt: &str, negative: &str) -> AppResult<()> {
@@ -137,15 +157,93 @@ impl Stage {
     }
 }
 
+// A second app instance can start while an image is running. An exclusive lock
+// distinguishes a live job from a process that exited without running Drop.
+pub(super) fn recover_interrupted(data: &Path) {
+    let Ok(root) = output_root(data) else { return };
+    let Ok(entries) = fs::read_dir(data.join("outputs")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name.to_str().and_then(|s| s.strip_prefix(STAGE_PREFIX)) else {
+            continue;
+        };
+        let Ok(id) = uuid::Uuid::parse_str(suffix) else {
+            continue;
+        };
+        if id.to_string() != suffix {
+            continue;
+        }
+        let directory = entry.path();
+        let Ok(owner) = claim_interrupted(&directory, id) else {
+            continue;
+        };
+        // Reuse exactly the same cleanup rules as a normal exit.
+        drop(Stage {
+            directory,
+            root: root.clone(),
+            id,
+            owner: Some(owner),
+        });
+    }
+}
+
+fn claim_interrupted(directory: &Path, id: uuid::Uuid) -> AppResult<File> {
+    if !reject_link(directory)?.is_dir() {
+        return Err(AppError::ImageUnavailable);
+    }
+    let marker = directory.join(OWNER);
+    let info = reject_link(&marker)?;
+    if !info.is_file() || info.len() != 16 {
+        return Err(AppError::ImageUnavailable);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut owner = options.open(marker)?;
+    owner.try_lock().map_err(std::io::Error::from)?;
+    let meta = owner.metadata()?;
+    check_metadata(&meta)?;
+    require_single_link(&owner)?;
+    if !meta.is_file() || meta.len() != 16 {
+        return Err(AppError::ImageUnavailable);
+    }
+    let mut bytes = [0; 16];
+    owner.read_exact(&mut bytes)?;
+    if bytes != *id.as_bytes() {
+        return Err(AppError::ImageUnavailable);
+    }
+    Ok(owner)
+}
+
 impl Drop for Stage {
     fn drop(&mut self) {
-        if reject_link(&self.root).is_err() || reject_link(&self.directory).is_err() {
+        if reject_link(self.directory.parent().expect("image output directory")).is_err()
+            || reject_link(&self.directory).is_err()
+        {
             return;
         }
+        let mut clean = true;
         for name in ["prompt.txt", "negative.txt", "result.png", "checked.png"] {
-            let _ = fs::remove_file(self.directory.join(name));
+            let path = self.directory.join(name);
+            match reject_link(&path) {
+                Ok(meta) if meta.is_file() => clean &= fs::remove_file(path).is_ok(),
+                Err(AppError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => (),
+                _ => clean = false,
+            }
         }
-        let _ = fs::remove_dir(&self.directory);
+        // Leave the marker for a later retry if a file is still held by the CLI.
+        if clean {
+            drop(self.owner.take());
+            let _ = fs::remove_file(self.directory.join(OWNER));
+            let _ = fs::remove_dir(&self.directory);
+        }
     }
 }
 

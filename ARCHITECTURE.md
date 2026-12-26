@@ -393,6 +393,8 @@ After launch, `memory` records the RAM estimate used for admission. On Windows t
 
 The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The image repository inserts the job ID, generation parameters, model name/ID, memory report and package ID into `outputs`. It excludes both prompts. A failed insert removes the published file. Older rows without a memory report still open.
 
+Each job stages prompts and CLI output beside the Gallery in `outputs/.pending-image-<uuid>`. The worker holds an exclusive file lock on a UUID marker until cleanup. At startup the app reclaims interrupted stages with the same cleanup routine, skipping live locks and unrelated files. Recovery never restarts inference or publishes a partial image.
+
 ### Gallery
 
 `list_image_outputs` reads image records in pages of 12 ordered by descending creation time and ID. It returns typed metadata and leaves PNG reads to `get_image_preview`. Both the latest job and Gallery resolve previews from SQLite by UUID, independently of the active job and model library. Missing or unreadable files retain their records.

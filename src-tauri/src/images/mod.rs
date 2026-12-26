@@ -89,6 +89,7 @@ impl ImageJobs {
         models: Arc<ModelService>,
         processes: Arc<ProcessManager>,
     ) -> Self {
+        output::recover_interrupted(data);
         Self {
             current: Mutex::new(None),
             data: data.into(),
@@ -255,8 +256,6 @@ impl ImageJobs {
         let _cpu = self.engines.reserve_image_cpu().await?;
         let (_package, exe) = self.packages.acquire_image().await?;
         self.advance(Phase::Preparing)?;
-        let stage = output::Stage::new(&self.data, status.id)?;
-        stage.prompts(&request.prompt, &request.negative_prompt)?;
         let models = Arc::clone(&self.models);
         let (request, (file, estimate)) = tokio::task::spawn_blocking(move || {
             models
@@ -266,6 +265,8 @@ impl ImageJobs {
         .await
         .map_err(|_| AppError::Operation("Image admission stopped.".into()))??;
         let args = arguments(&request, &file.canonical_path, status.seed)?;
+        let stage = output::Stage::new(&self.data, status.id)?;
+        stage.prompts(&request.prompt, &request.negative_prompt)?;
         self.advance(Phase::Running)?;
         let process = self
             .processes

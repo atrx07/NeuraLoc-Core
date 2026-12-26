@@ -128,6 +128,142 @@ async fn generates_and_cancels_local_sd1() {
 }
 
 #[test]
+fn interrupted_stage_child() {
+    let Ok(data) = std::env::var("NEURALOC_TEST_IMAGE_STAGE") else {
+        return;
+    };
+    let stage = output::Stage::new(Path::new(&data), Uuid::from_u128(7)).unwrap();
+    stage.prompts("positive", "negative").unwrap();
+    fs::write(stage.directory.join("result.png"), b"unfinished").unwrap();
+    // Simulate a hard exit. The OS must release the lock without any destructors.
+    std::process::exit(0);
+}
+
+#[tokio::test]
+async fn restart_cleans_interrupted_prompts_and_leaves_live_jobs_and_saved_images_alone() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let id = Uuid::new_v4();
+    let png = publish_fixture(&app, id);
+    let active = output::Stage::new(&dir.0, Uuid::new_v4()).unwrap();
+    active.prompts("live job", "negative").unwrap();
+    let mut options = crate::processes::SpawnOptions::default();
+    options.environment.insert(
+        "NEURALOC_TEST_IMAGE_STAGE".into(),
+        dir.0.to_str().unwrap().into(),
+    );
+    app.processes
+        .run_owned_probe(
+            "Image interruption fixture",
+            &std::env::current_exe().unwrap(),
+            &[
+                "--exact".into(),
+                "images::tests::interrupted_stage_child".into(),
+            ],
+            options,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+    assert_eq!(app.processes.active_count().await, 0);
+    let abandoned = dir
+        .0
+        .join("outputs")
+        .join(format!(".pending-image-{}", Uuid::from_u128(7)));
+    assert!(abandoned.join("prompt.txt").is_file());
+    assert!(abandoned.join("negative.txt").is_file());
+    drop(app);
+    let reopened = AppState::new(&dir.0).unwrap();
+    assert!(!abandoned.exists());
+    assert_eq!(
+        fs::read_to_string(active.directory.join("prompt.txt")).unwrap(),
+        "live job"
+    );
+    assert!(png.is_file());
+    assert!(reopened.images.preview(id, false).is_ok());
+    let active_path = active.directory.clone();
+    drop(active);
+    assert!(!active_path.exists());
+}
+
+#[test]
+#[cfg(windows)]
+fn restart_retries_cleanup_after_a_locked_prompt_is_released() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Directory::new();
+    let _app = AppState::new(&dir.0).unwrap();
+    let stage = output::Stage::new(&dir.0, Uuid::new_v4()).unwrap();
+    let path = stage.directory.clone();
+    stage.prompts("busy", "unused").unwrap();
+    let busy = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path.join("prompt.txt"))
+        .unwrap();
+    drop(stage);
+    assert!(path.join("prompt.txt").exists());
+    assert!(!path.join("negative.txt").exists());
+    drop(busy);
+    output::recover_interrupted(&dir.0);
+    assert!(!path.exists());
+}
+
+#[test]
+fn recovery_skips_unowned_stages_and_never_recurses_into_user_content() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let outputs = dir.0.join("outputs");
+    let mut protected = Vec::new();
+    for mode in [
+        "unmarked",
+        "wrong-id",
+        "bad-name",
+        "linked-marker",
+        "oversized",
+    ] {
+        let id = Uuid::new_v4();
+        let folder = outputs.join(if mode == "bad-name" {
+            ".pending-image-other".into()
+        } else {
+            format!(".pending-image-{id}")
+        });
+        fs::create_dir(&folder).unwrap();
+        let prompt = folder.join("prompt.txt");
+        fs::write(&prompt, "leave intact").unwrap();
+        protected.push(prompt);
+        let marker = folder.join(".neuraloc-owner-v1");
+        match mode {
+            "unmarked" => (),
+            "wrong-id" => fs::write(marker, Uuid::new_v4().as_bytes()).unwrap(),
+            "linked-marker" => {
+                let outside = dir.0.join("outside");
+                fs::write(&outside, id.as_bytes()).unwrap();
+                fs::hard_link(&outside, marker).unwrap();
+            }
+            "oversized" => fs::write(marker, [1; 17]).unwrap(),
+            _ => fs::write(marker, id.as_bytes()).unwrap(),
+        }
+    }
+    let id = Uuid::new_v4();
+    let folder = outputs.join(format!(".pending-image-{id}"));
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(".neuraloc-owner-v1"), id.as_bytes()).unwrap();
+    fs::write(folder.join("prompt.txt"), "stale").unwrap();
+    fs::create_dir(folder.join("nested")).unwrap();
+    let unrelated = folder.join("nested/prompt.txt");
+    fs::write(&unrelated, "leave intact").unwrap();
+    protected.push(unrelated);
+    drop(app);
+    for _ in 0..2 {
+        output::recover_interrupted(&dir.0);
+        assert!(!folder.join("prompt.txt").exists());
+        for path in &protected {
+            assert_eq!(fs::read_to_string(path).unwrap(), "leave intact");
+        }
+    }
+}
+
+#[test]
 fn gallery_reopens_memory_reports_with_or_without_a_peak() {
     let dir = Directory::new();
     let app = AppState::new(&dir.0).unwrap();
