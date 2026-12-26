@@ -42,8 +42,16 @@ impl Repository {
             .connection()
             .query_row(
                 "SELECT etag FROM downloads WHERE id='model:' || ?1 AND catalog_entry_id=?1
-              AND expected_sha256=?2 AND partial_path=?3 AND state <> 'completed'",
-                params![entry.id, entry.sha256, job.partial.to_string_lossy()],
+              AND expected_sha256=?2 AND partial_path=?3 AND total_bytes=?4
+              AND destination=?5 AND url=?6 AND state <> 'completed'",
+                params![
+                    entry.id,
+                    entry.sha256,
+                    job.partial.to_string_lossy(),
+                    entry.size_bytes,
+                    job.destination.to_string_lossy(),
+                    entry.url,
+                ],
                 |row| row.get(0),
             )
             .optional()?)

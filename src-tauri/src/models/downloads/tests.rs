@@ -142,6 +142,65 @@ async fn denies_offline_and_unknown_assets_before_creating_jobs() {
 }
 
 #[test]
+fn recovery_shows_disk_progress_for_both_catalogs_without_reconnecting() {
+    let dir = Fixture::new();
+    let (service, _) = dir.open();
+    for (id, state, count) in [
+        (ID, "downloading", 2048),
+        (catalog::image::ID, "failed", 512),
+    ] {
+        let mut job = Transfer::new(&dir.0, catalog::asset(id).unwrap()).unwrap();
+        job.progress.state = state.into();
+        job.progress.received_bytes = 1024;
+        fs::write(&job.partial, vec![1; count]).unwrap();
+        service.repository.save(&job).unwrap();
+    }
+    drop(service);
+    let (service, _) = dir.open();
+    let rows = service.list().unwrap();
+    let row = |id| rows.iter().find(|p| p.catalog_id == id).unwrap();
+    assert_eq!(row(ID).state, "paused");
+    assert_eq!(row(ID).received_bytes, 2048);
+    assert_eq!(row(catalog::image::ID).state, "failed");
+    assert_eq!(row(catalog::image::ID).received_bytes, 512);
+    let path = Transfer::new(&dir.0, catalog::asset(ID).unwrap())
+        .unwrap()
+        .partial;
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        service
+            .list()
+            .unwrap()
+            .iter()
+            .find(|p| p.catalog_id == ID)
+            .unwrap()
+            .received_bytes,
+        0
+    );
+}
+
+#[test]
+fn recovery_leaves_completed_and_mismatched_records_alone() {
+    let dir = Fixture::new();
+    let (service, _) = dir.open();
+    for id in [ID, catalog::image::ID] {
+        let mut job = Transfer::new(&dir.0, catalog::asset(id).unwrap()).unwrap();
+        fs::write(&job.partial, b"unmanaged").unwrap();
+        if id == ID {
+            job.progress.state = "completed".into();
+        } else {
+            job.progress.state = "paused".into();
+            job.entry.url.push_str("?changed");
+        }
+        job.progress.received_bytes = 123;
+        service.repository.save(&job).unwrap();
+    }
+    let rows = service.list().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.received_bytes == 123));
+}
+
+#[test]
 fn protects_disk_reserve_and_linked_files() {
     assert!(files::reserve(512 * 1024 * 1024, 1).is_err());
     assert!(files::reserve(512 * 1024 * 1024 + 1, 1).is_ok());

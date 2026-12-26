@@ -84,7 +84,27 @@ impl Downloads {
     }
 
     pub fn list(&self) -> AppResult<Vec<Progress>> {
-        self.repository.list()
+        let mut rows = self.repository.list()?;
+        for row in &mut rows {
+            if !matches!(row.state.as_str(), "paused" | "failed") {
+                continue;
+            }
+            // The last half-second progress update may predate a crash. Only
+            // inspect the path derived from the verified catalog, never a path
+            // read from SQLite. One unavailable asset must not hide the rest.
+            if let Ok(entry) = catalog::asset(&row.catalog_id) {
+                let _ = self.refresh_partial(row, entry);
+            }
+        }
+        Ok(rows)
+    }
+
+    fn refresh_partial(&self, row: &mut Progress, entry: Asset) -> AppResult<()> {
+        let job = Transfer::new(&self.root, entry)?;
+        if self.repository.previous(&job)?.is_some() && !files::exists(&job.destination)? {
+            row.received_bytes = files::partial_metadata(&job.partial)?.map_or(0, |m| m.len());
+        }
+        Ok(())
     }
 
     pub fn pause(&self, id: Option<&str>) -> bool {
@@ -161,13 +181,13 @@ impl Downloads {
         }
         self.save(&mut job, "queued", notify)?;
         let outcome: AppResult<&str> = async {
-            if !existing && job.progress.received_bytes != job.entry.size_bytes {
-                if !self
+            if !existing
+                && job.progress.received_bytes != job.entry.size_bytes
+                && !self
                     .receive(&mut job, notify, &mut paused, !partial || restart)
                     .await?
-                {
-                    return Ok("paused");
-                }
+            {
+                return Ok("paused");
             }
             self.save(&mut job, "verifying", notify)?;
             let snapshot = job.clone();

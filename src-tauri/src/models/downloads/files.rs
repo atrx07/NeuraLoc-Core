@@ -101,6 +101,25 @@ pub(super) fn exists(path: &Path) -> AppResult<bool> {
     }
 }
 
+pub(super) fn partial_metadata(path: &Path) -> AppResult<Option<fs::Metadata>> {
+    if !exists(path)? {
+        return Ok(None);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    reject_reparse_point(&meta)?;
+    crate::storage::require_single_link(&file)?;
+    Ok(Some(meta))
+}
+
 pub(super) fn writer(path: &Path, new: bool) -> AppResult<File> {
     let mut options = OpenOptions::new();
     options.append(true).create_new(new);
