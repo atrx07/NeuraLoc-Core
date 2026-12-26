@@ -7,7 +7,7 @@ use reqwest::{
 };
 
 use crate::{
-    catalog::Entry,
+    catalog::Asset,
     errors::{AppError, AppResult},
 };
 
@@ -50,7 +50,7 @@ fn public(ip: Ipv4Addr) -> bool {
         || (a == 198 && matches!(b, 18 | 19)))
 }
 
-pub(super) async fn request(entry: &Entry, offset: u64, etag: Option<&str>) -> AppResult<Response> {
+pub(super) async fn request(entry: &Asset, offset: u64, etag: Option<&str>) -> AppResult<Response> {
     let mut url = Url::parse(&entry.url).map_err(|_| blocked())?;
     #[cfg(test)]
     if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {

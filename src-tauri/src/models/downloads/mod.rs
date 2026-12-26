@@ -17,7 +17,7 @@ use tokio::{io::AsyncWriteExt, sync::oneshot};
 use self::repository::Repository;
 use super::ModelService;
 use crate::{
-    catalog::{self, Entry},
+    catalog::{self, Asset},
     errors::{AppError, AppResult},
     settings::SettingsService,
     storage::Database,
@@ -35,7 +35,7 @@ pub struct Progress {
 
 #[derive(Clone)]
 struct Transfer {
-    entry: Entry,
+    entry: Asset,
     partial: PathBuf,
     destination: PathBuf,
     etag: Option<String>,
@@ -43,8 +43,8 @@ struct Transfer {
 }
 
 impl Transfer {
-    fn new(root: &Path, entry: Entry) -> AppResult<Self> {
-        let dir = files::managed(root)?;
+    fn new(root: &Path, entry: Asset) -> AppResult<Self> {
+        let dir = files::managed(root, entry.kind)?;
         Ok(Self {
             partial: dir.join(format!("{}.{}.partial", entry.file_name, entry.sha256)),
             destination: dir.join(&entry.file_name),
@@ -138,7 +138,7 @@ impl Downloads {
 
     async fn run(
         &self,
-        entry: Entry,
+        entry: Asset,
         restart: bool,
         mut paused: oneshot::Receiver<()>,
         models: Arc<ModelService>,

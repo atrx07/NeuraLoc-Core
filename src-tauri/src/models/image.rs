@@ -26,6 +26,7 @@ pub struct ImageCheckpoint {
     pub display_name: String,
     pub path: String,
     pub size_bytes: u64,
+    pub sha256: Option<String>,
     pub family: String,
     pub tensor_count: u32,
     pub verification_state: VerificationState,
@@ -90,7 +91,7 @@ pub(super) fn inspect(file: &GrantedModelFile) -> AppResult<Inspection> {
     inspect_header(&mut reader, file.size_bytes)
 }
 
-fn inspect_header(reader: &mut impl Read, size: u64) -> AppResult<Inspection> {
+pub(super) fn inspect_header(reader: &mut impl Read, size: u64) -> AppResult<Inspection> {
     let invalid = || {
         AppError::InvalidImage("Invalid or incomplete safetensors header or tensor layout.".into())
     };

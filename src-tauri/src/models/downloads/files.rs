@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -9,18 +9,26 @@ use sha2::{Digest, Sha256};
 use super::{
     super::{
         gguf::inspect_gguf,
+        image::inspect_header,
         path_grants::{reject_reparse_point, PathGrantService},
         ModelService,
     },
     Transfer,
 };
-use crate::errors::{AppError, AppResult};
+use crate::{
+    catalog::AssetKind,
+    errors::{AppError, AppResult},
+};
 
 const RESERVE: u64 = 512 * 1024 * 1024;
 
-pub(super) fn managed(root: &Path) -> AppResult<PathBuf> {
+pub(super) fn managed(root: &Path, kind: AssetKind) -> AppResult<PathBuf> {
     let mut dir = PathGrantService::folder(&root.to_string_lossy())?;
-    for child in ["models", "llm"] {
+    let library = match kind {
+        AssetKind::Gguf => "llm",
+        AssetKind::Sd1 { .. } => "image",
+    };
+    for child in ["models", library] {
         dir.push(child);
         if PathGrantService::folder(&dir.to_string_lossy())? != dir {
             return Err(AppError::InvalidPath("Model folder redirected.".into()));
@@ -162,13 +170,42 @@ pub(super) fn install(job: &Transfer, models: &ModelService, existing: bool) -> 
             "Downloaded model failed size or SHA-256 verification.".into(),
         ));
     }
-    inspect_gguf(path)?;
+    match job.entry.kind {
+        AssetKind::Gguf => {
+            inspect_gguf(path)?;
+        }
+        AssetKind::Sd1 {
+            tensor_count,
+            expanded_bytes,
+        } => {
+            file.rewind()?;
+            let inspection = inspect_header(&mut file, meta.len()).map_err(|_| {
+                AppError::InvalidModel("Downloaded checkpoint failed header inspection.".into())
+            })?;
+            if inspection.family != "SD 1.x"
+                || inspection.tensor_count != tensor_count
+                || inspection.expanded_bytes != expanded_bytes
+            {
+                return Err(AppError::InvalidModel(
+                    "Checkpoint layout differs from the signed image catalog.".into(),
+                ));
+            }
+        }
+    }
     // A same-directory link publishes complete bytes atomically and never replaces another file.
     if !existing {
         fs::hard_link(path, &job.destination)?;
     }
-    let grant = PathGrantService::model_file(&job.destination.to_string_lossy())?;
-    models.index(grant, Some(digest))?;
+    let destination = job.destination.to_string_lossy();
+    match job.entry.kind {
+        AssetKind::Gguf => {
+            let grant = PathGrantService::model_file(&destination)?;
+            models.index(grant, Some(digest))?;
+        }
+        AssetKind::Sd1 { .. } => {
+            models.index_image(&destination, Some(&digest))?;
+        }
+    }
     drop(file);
     if exists(&job.partial)? {
         // Also finish cleanup if a previous run stopped between publishing and indexing.

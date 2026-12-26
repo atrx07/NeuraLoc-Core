@@ -22,7 +22,11 @@ The native commands accept a catalog ID, never a renderer URL or path. Each star
 
 Rust follows at most four redirects over HTTPS to huggingface.co, us.aws.cdn.hf.co or cas-bridge.xethub.hf.co. Each hop pins public IPv4 answers with proxies disabled. Signed redirect URLs are not persisted or returned. Transfer progress is stored in SQLite and emitted on state changes and at half-second intervals during writes.
 
-The managed models/llm directory must have room for the remaining bytes plus 512 MiB. Resume uses the actual sibling .partial length, a strong ETag, Range and If-Range. Changed validators or unexpected ranges require an explicit restart, never an unchecked append. A complete file must match the signed size and SHA-256 and pass GGUF inspection before no-overwrite hard-link publication on the same volume. The shared model index stores its verified digest. A retry can verify and reindex an existing destination without overwriting it. A filesystem supporting hard links is required. Real CDN and desktop acceptance are still pending.
+The destination is fixed by asset type. GGUF files go to `models/llm` and the SD 1.5 checkpoint goes to `models/image`. Both require space for the remaining bytes plus 512 MiB. Resume uses the actual sibling `.partial` length, a strong ETag, Range and If-Range. Changed validators or unexpected ranges require an explicit restart.
+
+Before publishing, Rust checks the signed length and SHA-256, then inspects the GGUF metadata or checks the safetensors header against the expected SD 1.x family, tensor count and expanded bytes. A same-volume hard link makes the complete file available without overwriting another file. The corresponding library stores its verified digest. Retrying verifies an existing destination in place and can restore a removed library record. An image header check alone cannot grant a digest. Rechecking a changed file clears the previous digest.
+
+The image transfer tests use a small synthetic checkpoint on loopback. They cover persisted pause and resume across a restart, rejection of corrupt or mismatched data, destination conflicts and reindexing. A full model download from the public host remains untested for Images.
 
 ## Signing and rotation
 

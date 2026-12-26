@@ -58,6 +58,14 @@ impl ModelService {
     }
 
     pub fn import_image(&self, path: &str) -> AppResult<String> {
+        self.index_image(path, None)
+    }
+
+    pub(super) fn index_image(
+        &self,
+        path: &str,
+        verified_digest: Option<&str>,
+    ) -> AppResult<String> {
         let _guard = self.image_operation.lock();
         let file = PathGrantService::image_file(path)?;
         let existing = self.repository.image_id(&file)?;
@@ -68,7 +76,7 @@ impl ModelService {
                 ));
             }
         }
-        let result = self.inspect_image(path, existing.as_deref());
+        let result = self.inspect_image(path, existing.as_deref(), verified_digest);
         if let (Some(id), Err(error @ AppError::InvalidImage(_))) = (existing, &result) {
             self.repository.mark_image_error(
                 &id,
@@ -79,9 +87,15 @@ impl ModelService {
         result
     }
 
-    fn inspect_image(&self, path: &str, id: Option<&str>) -> AppResult<String> {
+    fn inspect_image(
+        &self,
+        path: &str,
+        id: Option<&str>,
+        verified_digest: Option<&str>,
+    ) -> AppResult<String> {
         let (file, inspection) = Self::read_image(path)?;
-        self.repository.save_image(&file, inspection, id)
+        self.repository
+            .save_image(&file, inspection, id, verified_digest)
     }
 
     fn read_image(path: &str) -> AppResult<(GrantedModelFile, image::Inspection)> {
@@ -135,7 +149,7 @@ impl ModelService {
     pub fn recheck_image(&self, id: &str) -> AppResult<()> {
         let _guard = self.image_operation.lock();
         let path = self.repository.image_path(id)?;
-        match self.inspect_image(&path, Some(id)) {
+        match self.inspect_image(&path, Some(id), None) {
             Ok(_) => Ok(()),
             Err(
                 error @ (AppError::InvalidImage(_) | AppError::InvalidPath(_) | AppError::Io(_)),

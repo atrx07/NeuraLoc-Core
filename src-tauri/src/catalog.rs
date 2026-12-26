@@ -78,12 +78,54 @@ pub fn snapshot() -> AppResult<CatalogSnapshot> {
     Ok(CatalogSnapshot { catalog, estimates })
 }
 
-pub(crate) fn asset(id: &str) -> AppResult<Entry> {
-    bundled()?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssetKind {
+    Gguf,
+    Sd1 {
+        tensor_count: u32,
+        expanded_bytes: u64,
+    },
+}
+
+// Only authenticated catalog entries are projected into transfer instructions.
+#[derive(Clone)]
+pub(crate) struct Asset {
+    pub kind: AssetKind,
+    pub id: String,
+    pub file_name: String,
+    pub url: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+pub(crate) fn asset(id: &str) -> AppResult<Asset> {
+    if id == image::ID {
+        let entry = image::bundled()?;
+        return Ok(Asset {
+            kind: AssetKind::Sd1 {
+                tensor_count: entry.tensor_count,
+                expanded_bytes: entry.expanded_bytes,
+            },
+            id: entry.id,
+            file_name: entry.file_name,
+            url: entry.url,
+            sha256: entry.sha256,
+            size_bytes: entry.size_bytes,
+        });
+    }
+    let entry = bundled()?
         .entries
         .into_iter()
         .find(|entry| entry.id == id)
-        .ok_or_else(|| AppError::Operation("Unknown catalog model.".into()))
+        .ok_or_else(|| AppError::Operation("Unknown catalog model.".into()))?;
+    Ok(Asset {
+        kind: AssetKind::Gguf,
+        id: entry.id,
+        file_name: entry.file_name,
+        url: entry.url,
+        sha256: entry.sha256,
+        size_bytes: entry.size_bytes,
+    })
 }
 
 fn bundled() -> AppResult<Catalog> {

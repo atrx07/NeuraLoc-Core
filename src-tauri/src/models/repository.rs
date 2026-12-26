@@ -35,7 +35,7 @@ impl ModelRepository {
         let db = self.database.connection();
         let mut query = db.prepare(
             "SELECT id,display_name,path,size_bytes,family,json_extract(compatibility_json,'$.tensorCount'),
-                    verification_state,verification_error
+                    verification_state,verification_error,sha256
              FROM models WHERE kind='image' AND format='safetensors'
              ORDER BY display_name COLLATE NOCASE,id")?;
         let rows = query.query_map([], |row| {
@@ -49,6 +49,7 @@ impl ModelRepository {
                 verification_state: VerificationState::parse(&row.get::<_, String>(6)?)
                     .unwrap_or(VerificationState::Invalid),
                 verification_error: row.get(7)?,
+                sha256: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -114,6 +115,7 @@ impl ModelRepository {
         file: &GrantedModelFile,
         inspection: Inspection,
         expected_id: Option<&str>,
+        verified_digest: Option<&str>,
     ) -> AppResult<String> {
         let db = self.database.connection();
         let path = file.canonical_path.to_string_lossy();
@@ -124,19 +126,23 @@ impl ModelRepository {
         // Only update an existing image at the same path. A recheck cannot recreate a removed row.
         let saved = db.query_row(
             "INSERT INTO models(id,kind,display_name,family,format,path,size_bytes,compatibility_json,
-             imported_at,last_verified_at,verification_state,modified_at_unix_ms,file_identity)
+             imported_at,last_verified_at,verification_state,modified_at_unix_ms,file_identity,sha256)
              SELECT ?1,'image',?2,?3,'safetensors',?4,?5,json_object('tensorCount',?6),
-                    ?7,?7,'ready',?8,?9
+                    ?7,?7,'ready',?8,?9,?11
              WHERE ?10 IS NULL OR EXISTS(SELECT 1 FROM models WHERE id=?10 AND path=?4 AND kind='image')
              ON CONFLICT(path) DO UPDATE SET family=excluded.family,size_bytes=excluded.size_bytes,
                 compatibility_json=excluded.compatibility_json,last_verified_at=excluded.last_verified_at,
-                verification_state='ready',verification_error=NULL,sha256=NULL,
+                verification_state='ready',verification_error=NULL,
+                sha256=COALESCE(excluded.sha256, CASE
+                    WHEN models.file_identity=excluded.file_identity AND models.size_bytes=excluded.size_bytes
+                         AND models.modified_at_unix_ms=excluded.modified_at_unix_ms AND excluded.modified_at_unix_ms>0
+                    THEN models.sha256 END),
                 modified_at_unix_ms=excluded.modified_at_unix_ms,file_identity=excluded.file_identity
              WHERE models.kind='image' AND models.format='safetensors'
              RETURNING id",
             params![
                 id, file.display_name, inspection.family, path, file.size_bytes,
-                inspection.tensor_count, now, file.modified_at_unix_ms, file.file_identity, expected_id
+                inspection.tensor_count, now, file.modified_at_unix_ms, file.file_identity, expected_id, verified_digest
             ],
             |row| row.get(0),
         ).optional()?;
