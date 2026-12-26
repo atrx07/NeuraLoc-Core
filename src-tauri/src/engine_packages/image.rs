@@ -7,10 +7,41 @@ use crate::{
     processes::{ProcessManager, SpawnOptions},
 };
 
-use super::{EnginePackageManifest, InstalledPackageFile};
+use super::{EnginePackageManifest, InstalledPackageFile, SD_CPU_PACKAGE_ID, SD_VULKAN_PACKAGE_ID};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageBackend {
+    Cpu,
+    Vulkan,
+}
+
+impl ImageBackend {
+    pub fn package_id(self) -> &'static str {
+        match self {
+            Self::Cpu => SD_CPU_PACKAGE_ID,
+            Self::Vulkan => SD_VULKAN_PACKAGE_ID,
+        }
+    }
+
+    pub(super) fn for_package(id: &str) -> Option<Self> {
+        match id {
+            SD_CPU_PACKAGE_ID => Some(Self::Cpu),
+            SD_VULKAN_PACKAGE_ID => Some(Self::Vulkan),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VulkanDevice {
+    pub index: u8,
+    pub name: String,
+}
 
 // SHA-256 of sorted "relative-path sha256\n" entries from the pinned Windows ZIP.
-const INVENTORY: &str = "311c2589c38df52d81a061524b77049bd809f0c2dfa4ce1e07a32d5ff1f6d0e0";
+const CPU_INVENTORY: &str = "311c2589c38df52d81a061524b77049bd809f0c2dfa4ce1e07a32d5ff1f6d0e0";
+const VULKAN_INVENTORY: &str = "d8a7fb0069b6255ec3bb31a83a3d80b21476c9cd2f2d606f649e6775796bf62d";
 const REQUIRED: &[&str] = &[
     "--model",
     "--prompt",
@@ -31,10 +62,11 @@ const REQUIRED: &[&str] = &[
 
 pub(super) async fn probe(
     manager: &ProcessManager,
+    backend: ImageBackend,
     manifest: &EnginePackageManifest,
     directory: &Path,
     files: &[InstalledPackageFile],
-) -> AppResult<()> {
+) -> AppResult<Vec<VulkanDevice>> {
     let mut digest = Sha256::new();
     for file in files {
         if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -42,7 +74,11 @@ pub(super) async fn probe(
         }
         digest.update(format!("{} {}\n", file.path, file.sha256));
     }
-    if super::service::finalize_sha256(digest) != INVENTORY {
+    let (inventory, label) = match backend {
+        ImageBackend::Cpu => (CPU_INVENTORY, "stable-diffusion.cpp CPU probe"),
+        ImageBackend::Vulkan => (VULKAN_INVENTORY, "stable-diffusion.cpp Vulkan probe"),
+    };
+    if super::service::finalize_sha256(digest) != inventory {
         return Err(AppError::EnginePackage(
             "Image runtime files do not match the pinned inventory".into(),
         ));
@@ -53,7 +89,7 @@ pub(super) async fn probe(
         async move {
             manager
                 .run_owned_probe(
-                    "stable-diffusion.cpp CPU probe",
+                    label,
                     path,
                     &[flag.into()],
                     SpawnOptions::default(),
@@ -64,8 +100,8 @@ pub(super) async fn probe(
     };
     // This build prints its commit in the help banner, not a numeric version.
     let help = run("--help").await?;
-    validate_help(&help, &manifest.version)?;
-    validate_devices(&run("--list-devices").await?)
+    validate_help(&help, &manifest.version, backend)?;
+    validate_devices(&run("--list-devices").await?, backend)
 }
 
 fn payload(line: &str) -> &str {
@@ -75,7 +111,7 @@ fn payload(line: &str) -> &str {
         .trim()
 }
 
-fn validate_help(lines: &[String], commit: &str) -> AppResult<()> {
+fn validate_help(lines: &[String], commit: &str, backend: ImageBackend) -> AppResult<()> {
     let banner = format!("stable-diffusion.cpp version unknown, commit {commit}");
     if !lines.iter().any(|line| payload(line) == banner) {
         return Err(AppError::EnginePackage(
@@ -96,7 +132,11 @@ fn validate_help(lines: &[String], commit: &str) -> AppResult<()> {
             }
         })
         .collect();
-    for flag in REQUIRED {
+    let extra: &[&str] = match backend {
+        ImageBackend::Cpu => &[],
+        ImageBackend::Vulkan => &["--max-vram", "--auto-fit"],
+    };
+    for flag in REQUIRED.iter().chain(extra) {
         if !flags.contains(flag) {
             return Err(AppError::EnginePackage(format!(
                 "Image runtime lacks {flag}"
@@ -106,17 +146,54 @@ fn validate_help(lines: &[String], commit: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn validate_devices(lines: &[String]) -> AppResult<()> {
-    if !lines.iter().any(|line| {
-        payload(line)
-            .strip_prefix("CPU\t")
-            .is_some_and(|name| !name.trim().is_empty())
-    }) {
+fn validate_devices(lines: &[String], backend: ImageBackend) -> AppResult<Vec<VulkanDevice>> {
+    let mut devices = Vec::new();
+    let mut cpu = false;
+    for line in lines {
+        // Only stdout's tab-separated device table is authoritative. Driver
+        // diagnostics on stderr can mention devices that failed initialization.
+        let Some((key, name)) = line
+            .strip_prefix("[stdout] ")
+            .and_then(|s| s.split_once('\t'))
+        else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+            continue;
+        }
+        if key == "CPU" {
+            cpu = true;
+        }
+        if backend == ImageBackend::Vulkan {
+            let Some(index) = key
+                .strip_prefix("Vulkan")
+                .and_then(|n| n.parse::<u8>().ok())
+            else {
+                continue;
+            };
+            if key != format!("Vulkan{index}")
+                || devices.iter().any(|d: &VulkanDevice| d.index == index)
+            {
+                return Err(AppError::EnginePackage(
+                    "Ambiguous Vulkan device list".into(),
+                ));
+            }
+            devices.push(VulkanDevice {
+                index,
+                name: name.into(),
+            });
+        }
+    }
+    if backend == ImageBackend::Cpu && !cpu {
         return Err(AppError::EnginePackage(
             "Image runtime did not report a CPU device".into(),
         ));
     }
-    Ok(())
+    if backend == ImageBackend::Vulkan && devices.is_empty() {
+        return Err(AppError::EnginePackage("No Vulkan image device was reported. Check the graphics driver or use the CPU runtime.".into()));
+    }
+    Ok(devices)
 }
 
 #[cfg(test)]
@@ -133,24 +210,53 @@ mod tests {
                 .map(|flag| format!("[stdout]   {flag} <string>")),
         );
         lines[1] = "[stdout]   -m, --model <string>".into();
-        validate_help(&lines, "9c4cbc6").unwrap();
-        assert!(validate_help(&lines, "9c4cbc").is_err());
+        validate_help(&lines, "9c4cbc6", ImageBackend::Cpu).unwrap();
+        assert!(validate_help(&lines, "9c4cbc", ImageBackend::Cpu).is_err());
+        assert!(validate_help(&lines, "9c4cbc6", ImageBackend::Vulkan).is_err());
+        lines.push("[stdout] --max-vram <value>".into());
+        lines.push("[stdout] --auto-fit on|off".into());
+        validate_help(&lines, "9c4cbc6", ImageBackend::Vulkan).unwrap();
         for flag in ["--prompt-file", "--negative-prompt-file"] {
             let mut inline_only = lines.clone();
             inline_only.retain(|line| !line.contains(flag));
-            assert!(validate_help(&inline_only, "9c4cbc6").is_err());
+            assert!(validate_help(&inline_only, "9c4cbc6", ImageBackend::Cpu).is_err());
         }
         lines[1] = "[stdout]   --model-dir <string> path to --model".into();
-        assert!(validate_help(&lines, "9c4cbc6").is_err());
+        assert!(validate_help(&lines, "9c4cbc6", ImageBackend::Cpu).is_err());
     }
 
     #[test]
     fn requires_an_enumerated_cpu_not_a_loader_message() {
-        validate_devices(&["[stdout] CPU\tExample CPU".into()]).unwrap();
-        assert!(validate_devices(&[
-            "[stderr] load_backend: loaded CPU backend".into(),
-            "[stdout] CPU\t".into()
-        ])
+        validate_devices(&["[stdout] CPU\tExample CPU".into()], ImageBackend::Cpu).unwrap();
+        assert!(validate_devices(
+            &[
+                "[stderr] load_backend: loaded CPU backend".into(),
+                "[stdout] CPU\t".into()
+            ],
+            ImageBackend::Cpu
+        )
         .is_err());
+    }
+
+    #[test]
+    fn vulkan_requires_a_unique_enumerated_device() {
+        let mut lines = vec![
+            "[stdout] CPU\tHost".into(),
+            "[stderr] Vulkan0\tFailed".into(),
+            "[stdout] Vulkan1\t".into(),
+            "[stdout] Vulkan-1\tBad".into(),
+        ];
+        assert!(validate_devices(&lines, ImageBackend::Vulkan).is_err());
+        lines.push("[stdout] Vulkan0\tExample GPU".into());
+        lines.push("[stdout] Vulkan2\tSecond".into());
+        let devices = validate_devices(&lines, ImageBackend::Vulkan).unwrap();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(
+            (devices[0].index, devices[0].name.as_str()),
+            (0, "Example GPU")
+        );
+        assert_eq!(devices[1].index, 2);
+        lines.push("[stdout] Vulkan0\tAnother".into());
+        assert!(validate_devices(&lines, ImageBackend::Vulkan).is_err());
     }
 }

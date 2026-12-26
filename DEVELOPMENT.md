@@ -66,6 +66,18 @@ The browser Vite build uses a typed demo bridge when Tauri IPC is unavailable. T
 
 To exercise the image package service on Windows x64, set `NEURALOC_SD_CPU_ZIP` to the absolute path of the unchanged ZIP linked in the README and run `cargo test --manifest-path src-tauri/Cargo.toml verifies_official_image_runtime_without_a_model -- --ignored`. It uses a temporary database and installation, runs the owned probes, checks tamper detection and uninstalls. No model is needed.
 
+### Image runtime device checks
+
+On a Windows x64 machine with Vulkan drivers, test both ZIPs in temporary installations. The probes require no model weights or network access.
+
+```powershell
+$env:NEURALOC_SD_CPU_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-cpu-x64.zip"
+$env:NEURALOC_SD_VULKAN_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-vulkan-x64.zip"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib engine_packages::service::tests::verifies_official_ -- --ignored --nocapture --test-threads=1
+```
+
+The Vulkan test checks an indexed device list, package locking, altered files, edited inventory, uninstall and child cleanup. A CPU-only result fails Vulkan verification.
+
 ### Local SD 1.x acceptance test
 
 On Windows x64, set both environment variables to existing files. Use a trusted single-file SD 1.x checkpoint and the pinned runtime archive linked in the README. This opt-in test uses a temporary application directory and leaves the supplied files alone. It performs no downloads.

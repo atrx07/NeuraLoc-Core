@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
+  CircuitBoard,
   Cpu,
   Download,
   FileArchive,
@@ -33,6 +34,10 @@ import { formatBytes } from "../../utils/format";
 import { MemoryRetryButton } from "./MemoryRetryButton";
 import { ModelCatalog } from "./ModelCatalog";
 import { modelAdvisory, modelBlock, modelMetadataLabels, runtimeBlock } from "./model-format";
+
+function runtimeName({ engineId, route }: EnginePackageStatus["manifest"]) {
+  return `${engineId} ${route === "vulkan" ? "Vulkan" : route.toUpperCase()}`;
+}
 
 const stateLabels: Record<ModelVerificationState, string> = {
   metadata_pending: "Inspecting",
@@ -230,13 +235,13 @@ export function ModelManagerView() {
     action: NonNullable<typeof runtimeOperation>["action"],
   ) {
     const { id, engineId, version } = manifest;
-    const name = `${engineId} ${version}`;
+    const name = runtimeName(manifest);
     clearMessages();
     setRuntimeOperation({ id, action });
     try {
       switch (action) {
         case "import": {
-          const path = await bridge.chooseEnginePackageArchive(engineId);
+          const path = await bridge.chooseEnginePackageArchive(name);
           if (!path) return;
           await bridge.importEnginePackage(id, path);
           break;
@@ -248,15 +253,15 @@ export function ModelManagerView() {
           await bridge.verifyEnginePackage(id);
           break;
         case "uninstall":
-          if (!await bridge.confirmUninstallEnginePackage(engineId, version)) return;
+          if (!await bridge.confirmUninstallEnginePackage(name, version)) return;
           await bridge.uninstallEnginePackage(id);
           setNotice(`${name} runtime uninstalled. Model files were not changed.`);
           return;
       }
       const result = action === "verify" ? "verified" : "installed and verified";
-      setNotice(`${name} CPU runtime ${result}.`);
+      setNotice(`${name} ${version} runtime ${result}.`);
     } catch (caught) {
-      setError(errorMessage(caught, `The ${engineId} runtime operation failed.`));
+      setError(errorMessage(caught, `The ${name} runtime operation failed.`));
     } finally {
       await loadEnginePackages();
       if (engineId === "llama.cpp") await loadEngineStatus();
@@ -475,11 +480,12 @@ function RuntimePackage({
     missing: "Missing",
   }[installation.state] : "Not installed";
   return <section className="runtime-package">
-    <span className="runtime-icon"><Cpu size={19} /></span>
+    <span className="runtime-icon">{manifest.route === "vulkan" ? <CircuitBoard size={19} /> : <Cpu size={19} />}</span>
     <div className="runtime-copy">
-      <div><strong>{manifest.engineId} CPU runtime</strong><span className={`model-state ${state}`}>{stateLabel}</span></div>
+      <div><strong>{runtimeName(manifest)} runtime</strong><span className={`model-state ${state}`}>{stateLabel}</span></div>
       <p>{manifest.version} · Windows x64 · {formatBytes(manifest.archiveSizeBytes)}
         {manifest.engineId === "stable-diffusion.cpp" && " · Images · MIT"}
+        {manifest.route === "vulkan" && " · Experimental"}
       </p>
       {installation?.error && <small title={installation.error}>{installation.error}</small>}
     </div>

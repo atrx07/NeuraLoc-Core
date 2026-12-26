@@ -111,7 +111,9 @@ The estimate covers one image and leaves the larger of 2 GiB or 10% of system RA
 
 In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Choose **Install** with internet access enabled, or use **Offline package** with the unchanged [official Windows x64 CPU ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-cpu-x64.zip). The app checks the pinned archive, installed files, CLI build, required options and CPU detection. **Verify** repeats the installed checks. Uninstalling this runtime leaves Chat and model files alone.
 
-**Verified** here means the runtime probes passed. It does not mean a checkpoint will fit in RAM or generate an image.
+For experimental GPU support, install **stable-diffusion.cpp Vulkan runtime** separately or import the [official Windows x64 Vulkan ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-vulkan-x64.zip). Verification requires the runtime to enumerate a Vulkan device. If that fails, check your graphics driver or use the CPU runtime.
+
+**Verified** here means the runtime probes passed. A checkpoint still needs to fit and run successfully on the selected hardware.
 
 ### First CPU image (experimental)
 

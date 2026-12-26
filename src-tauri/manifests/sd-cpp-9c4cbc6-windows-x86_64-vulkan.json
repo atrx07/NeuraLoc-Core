@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "id": "stable-diffusion.cpp-9c4cbc6-windows-x86_64-vulkan",
+  "engineId": "stable-diffusion.cpp",
+  "version": "9c4cbc6",
+  "platform": "windows",
+  "architecture": "x86_64",
+  "route": "vulkan",
+  "sourceUrl": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-vulkan-x64.zip",
+  "archiveFileName": "sd-master-9c4cbc6-bin-win-vulkan-x64.zip",
+  "archiveSizeBytes": 32809194,
+  "archiveSha256": "3b18cee6806397facc4ffded40e7c642876458c684943fc80d0b329bb5f3ee46",
+  "expectedFiles": [
+    "sd-cli.exe",
+    "stable-diffusion.dll",
+    "ggml.dll",
+    "ggml-base.dll",
+    "ggml-cpu-x64.dll",
+    "ggml-vulkan.dll",
+    "stable-diffusion.cpp.txt",
+    "ggml.txt",
+    "boringssl.txt",
+    "libwebp.txt",
+    "libwebm.txt"
+  ]
+}

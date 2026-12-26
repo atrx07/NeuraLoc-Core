@@ -89,6 +89,11 @@ export interface ImageCheckpoint {
   verificationError: string | null;
 }
 
+export interface VulkanDevice {
+  index: number;
+  name: string;
+}
+
 export interface ImageMemory {
   estimatedRamBytes: number;
   peakWorkingSetBytes: number | null;

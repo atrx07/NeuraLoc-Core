@@ -62,6 +62,7 @@ pub fn run() {
             commands::model_commands::list_models,
             commands::model_commands::list_image_checkpoints,
             commands::model_commands::preflight_image,
+            commands::image_commands::list_image_vulkan_devices,
             commands::image_commands::start_image_generation,
             commands::image_commands::get_image_job,
             commands::image_commands::cancel_image_generation,

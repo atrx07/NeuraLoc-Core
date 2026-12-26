@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import llamaManifest from "../../src-tauri/manifests/llama-cpp-b9986-windows-x86_64-cpu.json";
 import imageManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json";
+import vulkanManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-vulkan.json";
 import type {
   AppSettings,
   AppSnapshot,
@@ -25,6 +26,7 @@ import type {
   ImagePage,
   ImagePreflight,
   ImageRequest,
+  VulkanDevice,
   ImportModelOutcome,
   ModelDownload,
   ModelFitEstimate,
@@ -135,6 +137,10 @@ export const bridge = {
     return isTauri() ? invoke<ImageCheckpoint[]>("list_image_checkpoints") : [];
   },
 
+  async listImageVulkanDevices(): Promise<VulkanDevice[]> {
+    return isTauri() ? invoke<VulkanDevice[]>("list_image_vulkan_devices") : [];
+  },
+
   async getImageJob(): Promise<ImageJob | null> {
     return isTauri() ? invoke<ImageJob | null>("get_image_job") : null;
   },
@@ -223,7 +229,7 @@ export const bridge = {
   },
 
   async listEnginePackages(): Promise<EnginePackageStatus[]> {
-    if (!isTauri()) return [llamaManifest, imageManifest].map((manifest) => ({ manifest, installation: null }));
+    if (!isTauri()) return [llamaManifest, imageManifest, vulkanManifest].map((manifest) => ({ manifest, installation: null }));
     return invoke<EnginePackageStatus[]>("list_engine_packages");
   },
 

@@ -21,7 +21,8 @@ use crate::{
 
 use super::{
     repository::EnginePackageRepository, EnginePackageManifest, EnginePackageRecord,
-    EnginePackageState, EnginePackageStatus, InstalledPackageFile, SD_CPU_PACKAGE_ID,
+    EnginePackageState, EnginePackageStatus, ImageBackend, InstalledPackageFile, VulkanDevice,
+    SD_CPU_PACKAGE_ID, SD_VULKAN_PACKAGE_ID,
 };
 
 const MAX_ARCHIVE_ENTRIES: usize = 512;
@@ -29,6 +30,12 @@ const MAX_ARCHIVE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_SINGLE_FILE_SIZE: u64 = 1024 * 1024 * 1024;
 const MAX_UNCOMPRESSED_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const HASH_BUFFER_SIZE: usize = 1024 * 1024;
+
+pub struct ImageRuntime<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    pub executable: PathBuf,
+    pub devices: Vec<VulkanDevice>,
+}
 
 pub struct EnginePackageService {
     repository: EnginePackageRepository,
@@ -55,6 +62,10 @@ impl EnginePackageService {
             (
                 SD_CPU_PACKAGE_ID,
                 include_str!("../../manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json"),
+            ),
+            (
+                SD_VULKAN_PACKAGE_ID,
+                include_str!("../../manifests/sd-cpp-9c4cbc6-windows-x86_64-vulkan.json"),
             ),
         ] {
             let manifest: EnginePackageManifest = serde_json::from_str(json).map_err(|error| {
@@ -124,7 +135,7 @@ impl EnginePackageService {
     }
 
     fn lock_image(&self, id: &str) -> AppResult<Option<tokio::sync::MutexGuard<'_, ()>>> {
-        if id != SD_CPU_PACKAGE_ID {
+        if ImageBackend::for_package(id).is_none() {
             return Ok(None);
         }
         self.image_operation.try_lock().map(Some).map_err(|_| {
@@ -201,23 +212,26 @@ impl EnginePackageService {
 
     pub async fn verify(&self, package_id: &str) -> AppResult<EnginePackageRecord> {
         let _guard = self.lock_image(package_id)?;
-        self.verify_locked(package_id).await
+        self.verify_locked(package_id)
+            .await
+            .map(|(record, _)| record)
     }
 
-    pub async fn acquire_image(&self) -> AppResult<(tokio::sync::MutexGuard<'_, ()>, PathBuf)> {
-        let guard = self
-            .lock_image(SD_CPU_PACKAGE_ID)?
-            .expect("image package lock");
-        self.verify_locked(SD_CPU_PACKAGE_ID).await?;
-        Ok((
-            guard,
-            self.packages_root
-                .join(SD_CPU_PACKAGE_ID)
-                .join("sd-cli.exe"),
-        ))
+    pub async fn acquire_image(&self, backend: ImageBackend) -> AppResult<ImageRuntime<'_>> {
+        let id = backend.package_id();
+        let guard = self.lock_image(id)?.expect("image package lock");
+        let (_, devices) = self.verify_locked(id).await?;
+        Ok(ImageRuntime {
+            _guard: guard,
+            executable: self.packages_root.join(id).join("sd-cli.exe"),
+            devices,
+        })
     }
 
-    async fn verify_locked(&self, package_id: &str) -> AppResult<EnginePackageRecord> {
+    async fn verify_locked(
+        &self,
+        package_id: &str,
+    ) -> AppResult<(EnginePackageRecord, Vec<VulkanDevice>)> {
         let manifest = self.manifest(package_id)?.clone();
         let mut record = self.repository.get(package_id)?.ok_or_else(|| {
             AppError::EnginePackage(format!("engine package {package_id} is not installed"))
@@ -229,12 +243,12 @@ impl EnginePackageService {
             ));
         }
         match self.check_files(&manifest, &record).await {
-            Ok(()) => {
+            Ok(devices) => {
                 record.state = EnginePackageState::Ready;
                 record.error = None;
                 record.verified_at = Some(Utc::now().to_rfc3339());
                 self.repository.upsert(&record)?;
-                Ok(record)
+                Ok((record, devices))
             }
             Err(error) => {
                 record.state = if expected_path.exists() {
@@ -254,7 +268,7 @@ impl EnginePackageService {
         &self,
         manifest: &EnginePackageManifest,
         record: &EnginePackageRecord,
-    ) -> AppResult<()> {
+    ) -> AppResult<Vec<VulkanDevice>> {
         let root = self.install_path(manifest);
         let files = record.files.clone();
         tokio::task::spawn_blocking(move || verify_installed_files(&root, &files))
@@ -262,16 +276,17 @@ impl EnginePackageService {
             .map_err(|error| {
                 AppError::EnginePackage(format!("the package verify task stopped: {error}"))
             })??;
-        if manifest.id == SD_CPU_PACKAGE_ID {
-            super::image::probe(
+        if let Some(backend) = ImageBackend::for_package(&manifest.id) {
+            return super::image::probe(
                 &self.processes,
+                backend,
                 manifest,
                 &self.install_path(manifest),
                 &record.files,
             )
-            .await?;
+            .await;
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
     pub async fn uninstall(&self, package_id: &str) -> AppResult<()> {
@@ -392,7 +407,7 @@ impl EnginePackageService {
         source_url: Option<String>,
     ) -> AppResult<EnginePackageRecord> {
         let result = match result {
-            Ok(record) if manifest.id == SD_CPU_PACKAGE_ID => {
+            Ok(record) if ImageBackend::for_package(&manifest.id).is_some() => {
                 self.check_files(manifest, &record).await.map(|_| record)
             }
             other => other,
@@ -1063,6 +1078,14 @@ mod tests {
             .iter()
             .any(|path| path == "stable-diffusion.cpp.txt"));
         let lock = service.lock_image(id).unwrap();
+        assert!(service.lock_image(SD_VULKAN_PACKAGE_ID).is_err());
+        let vulkan = service.manifest(SD_VULKAN_PACKAGE_ID).unwrap();
+        assert_eq!(vulkan.route, "vulkan");
+        assert_ne!(vulkan.archive_sha256, image.archive_sha256);
+        assert!(vulkan
+            .expected_files
+            .iter()
+            .any(|file| file == "ggml-vulkan.dll"));
         assert!(service
             .uninstall(id)
             .await
@@ -1098,14 +1121,34 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the pinned Windows image runtime ZIP in NEURALOC_SD_CPU_ZIP"]
     async fn verifies_official_image_runtime_without_a_model() {
+        verify_image_runtime(ImageBackend::Cpu, "NEURALOC_SD_CPU_ZIP").await;
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[tokio::test]
+    #[ignore = "requires Vulkan and the pinned NEURALOC_SD_VULKAN_ZIP"]
+    async fn verifies_official_vulkan_runtime_without_a_model() {
+        verify_image_runtime(ImageBackend::Vulkan, "NEURALOC_SD_VULKAN_ZIP").await;
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    async fn verify_image_runtime(backend: ImageBackend, variable: &str) {
         let directory = TestDirectory::new();
         let database = Arc::new(Database::open(&directory.0.join("test.db")).unwrap());
         let service = EnginePackageService::new(database, &directory.0, Arc::default()).unwrap();
-        let id = SD_CPU_PACKAGE_ID;
-        let archive = std::env::var("NEURALOC_SD_CPU_ZIP").unwrap();
+        let id = backend.package_id();
+        let archive = std::env::var(variable).unwrap();
         let installed = service.install_offline(id, &archive).await.unwrap();
         assert_eq!(installed.state, EnginePackageState::Ready);
-        service.verify(id).await.unwrap();
+        let runtime = service.acquire_image(backend).await.unwrap();
+        assert_eq!(runtime.devices.is_empty(), backend == ImageBackend::Cpu);
+        eprintln!("{backend:?} verified devices {:?}", runtime.devices);
+        assert!(paths_equal(
+            &runtime.executable,
+            &Path::new(&installed.install_path).join("sd-cli.exe")
+        ));
+        assert!(service.uninstall(id).await.is_err());
+        drop(runtime);
         assert_eq!(service.processes.active_count().await, 0);
         let path = Path::new(&installed.install_path);
         let exe = path.join("sd-cli.exe");

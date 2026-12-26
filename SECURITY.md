@@ -45,7 +45,7 @@ Gallery accepts a page number or a job UUID and preview size flag. Rust verifies
 
 Gallery exports the displayed full-size PNG from its validated preview URL. A separate JSON export includes the model display name and an explicit list of generation settings. It excludes local identifiers, paths, prompt fields and measured memory. Check the model name before sharing settings. Both downloads use the webview's download controls without granting filesystem write access to the renderer.
 
-The image runtime is an optional [upstream release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1283-9c4cbc6). Preserve its MIT notice (`stable-diffusion.cpp.txt`) and third-party notices. The ZIP pin and separate installed-file fingerprint cover the entire distribution, including unused scripts and server binaries. Only the CLI is probed; no renderer-controlled executable, arguments or model paths enter these probes.
+The CPU and Vulkan image packages come from the same [upstream release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1283-9c4cbc6). Preserve its MIT notice (`stable-diffusion.cpp.txt`) and third-party notices. Each ZIP and its installed-file inventory have separate pins covering the entire distribution, including unused scripts and server binaries. Only the CLI is probed. No renderer-controlled executable, arguments or model paths enter these probes. Device discovery accepts unique indexed Vulkan rows from the verified CLI's stdout. Both packages share an operation lock so neither can be replaced during an active image job.
 
 ## Process policy
 

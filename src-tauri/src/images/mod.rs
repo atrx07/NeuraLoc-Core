@@ -15,7 +15,7 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    engine_packages::{EnginePackageService, SD_CPU_PACKAGE_ID},
+    engine_packages::{EnginePackageService, ImageBackend, SD_CPU_PACKAGE_ID},
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
     models::{ImageRequest, ModelService},
@@ -254,7 +254,7 @@ impl ImageJobs {
         request: ImageRequest,
     ) -> AppResult<String> {
         let _cpu = self.engines.reserve_image_cpu().await?;
-        let (_package, exe) = self.packages.acquire_image().await?;
+        let runtime = self.packages.acquire_image(ImageBackend::Cpu).await?;
         self.advance(Phase::Preparing)?;
         let models = Arc::clone(&self.models);
         let (request, (file, estimate)) = tokio::task::spawn_blocking(move || {
@@ -271,7 +271,7 @@ impl ImageJobs {
         let process = self
             .processes
             .spawn_image(
-                &exe,
+                &runtime.executable,
                 &args,
                 &stage.directory,
                 self.progress_reader(status.id, request.steps),
