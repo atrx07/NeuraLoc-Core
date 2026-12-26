@@ -211,13 +211,13 @@ Implemented: a separate Images library for local SD 1.x and SDXL base safetensor
 
 The pinned Windows x64 stable-diffusion.cpp `9c4cbc6` CPU and Vulkan packages support install, import, verification, capability probes and uninstall. Both real ZIP tests passed without model weights. The desktop device picker detected Intel Graphics and an RTX 5070 Laptop GPU. CPU is the default.
 
-For both runtimes, Rust checks request limits, revalidates the indexed file and estimates system RAM using a fresh sample and system reserve. Preflight launches no engine. GPU memory estimates remain open.
+For both runtimes, Rust checks request limits, revalidates the indexed file and estimates system RAM using a fresh sample and system reserve. Preflight launches no engine. Images shows NVIDIA memory at detection, at launch and during generation for uniquely matched GPUs. Gallery preserves device-wide readings. Per-model GPU memory estimates remain open.
 
 Single-image generation supports CPU or an explicitly selected Vulkan device. Each launch checks the package, device, checkpoint and RAM. A changed GPU index or name stops the job before checkpoint access. Jobs support progress, cancellation, validated PNG publishing and preview by ID.
 
 Gallery browses saved images across restarts, shows per-file errors and bounded thumbnails, downloads full-resolution PNGs and exports settings as JSON. Reuse requires a fresh prompt and memory check. Native Windows checks with fixtures covered crash cleanup and both downloads on 2026-12-26. Image Studio and Gallery show the launch estimate and the Windows peak working set when available. The opt-in SD 1.x smoke tests in `DEVELOPMENT.md` check the saved readings, cancellation and reopening.
 
-Run the CPU and Vulkan tests separately when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Confirm real CLI step reporting and GPU memory behavior. SDXL validation and CUDA support remain pending.
+Run the CPU and Vulkan tests separately when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Confirm real CLI step reporting. Record the GPU-wide launch reading, lowest free memory and sample count alongside the process RAM report. Account for other applications when interpreting these readings. SDXL validation and CUDA support remain pending.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 

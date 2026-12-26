@@ -43,9 +43,9 @@ Status: in progress. The signed offline development catalog is browsable in Mode
 
 ## Phase 5: Images
 
-Status: in progress. The Images workspace imports, inspects, searches, rechecks and removes records for local single-file SD 1.x and SDXL base safetensors candidates. The pinned Windows CPU and Vulkan packages pass CLI build, option and device checks. Users can detect GPUs and select one explicitly. Both routes check system RAM and file identity. Experimental single-image jobs include launch checks, cancellation, stage reporting, sampling progress with optional time estimates, validated output and preview. Gallery supports persistent image browsing, bounded thumbnails, PNG and JSON exports and settings reuse. Startup checks for abandoned temporary prompts. Image jobs report their RAM estimate and Windows peak working set, and Gallery preserves both values. Real-checkpoint acceptance and peak RAM calibration remain open. Phase 4 desktop acceptance is deferred.
+Status: in progress. The Images workspace imports, inspects, searches, rechecks and removes records for local single-file SD 1.x and SDXL base safetensors candidates. The pinned Windows CPU and Vulkan packages pass CLI build, option and device checks. Users can detect GPUs and select one explicitly. Both routes check system RAM and file identity. Experimental single-image jobs include launch checks, cancellation, stage reporting, sampling progress with optional time estimates, validated output and preview. Gallery supports persistent image browsing, bounded thumbnails, PNG and JSON exports and settings reuse. Startup checks for abandoned temporary prompts. Image jobs report the RAM estimate and Windows peak working set. A uniquely matched NVIDIA GPU also reports device-wide free memory at launch and during generation. Gallery preserves the readings. Real-checkpoint acceptance and peak RAM calibration remain open. Phase 4 desktop acceptance is deferred.
 
-- Validate CPU and Vulkan generation with real checkpoints, measure GPU memory use and add CUDA support.
+- Validate CPU and Vulkan generation with real checkpoints, calibrate memory estimates and add CUDA support.
 - Generation controls, cancellation, metadata, gallery, reuse.
 - Explicitly compatible OpenVINO pipeline support.
 
