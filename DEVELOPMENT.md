@@ -39,7 +39,15 @@ The networked package integration remains opt-in and downloads only the pinned o
 cargo test --manifest-path src-tauri/Cargo.toml engine_packages::service::tests::installs_verifies_and_uninstalls_the_pinned_package -- --ignored --exact
 ```
 
-The live catalog test is opt-in. It uses about 640 MB of bandwidth and requires an additional 512 MiB disk reserve on the temporary drive. It enables Internet access only in a temporary database, pauses Qwen3 0.6B, reopens the services, resumes via the real CDN, checks the persisted GGUF record and removes its temporary library. Do not run on a metered connection without approval.
+The default image download tests use a synthetic safetensors file and a loopback server. They cover restart and range resume, validation before publication, reindexing, and isolation from Chat. These checks need no model weights, GPU or Internet access.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib catalog::image::tests
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib models::downloads::tests
+npm.cmd test -- src/features/images/ImageCatalog.test.tsx src/features/models/ModelCatalog.test.tsx
+```
+
+The live Chat catalog test is opt-in. It uses about 640 MB of bandwidth and requires an additional 512 MiB disk reserve on the temporary drive. It enables Internet access only in a temporary database, pauses Qwen3 0.6B, reopens the services, resumes via the real CDN, checks the persisted GGUF record and removes its temporary library. Do not run on a metered connection without approval.
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib models::downloads::tests::resumes_and_indexes_live_qwen -- --ignored --exact --nocapture

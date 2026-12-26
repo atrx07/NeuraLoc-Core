@@ -310,7 +310,8 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `get_settings` | none | complete non-secret settings |
 | `update_settings` | typed patch | validated settings |
 | `list_models` | none | language model summaries only |
-| `list_image_checkpoints` | none | image checkpoint summaries |
+| `get_image_catalog` | none | independently signed SD 1.5 entry, preview side length and optional RAM estimate |
+| `list_image_checkpoints` | none | image checkpoint summaries with optional verified SHA-256 |
 | `list_image_vulkan_devices` | none | indexed Vulkan devices with optional GPU-wide free and total bytes |
 | `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` system RAM estimate for either runtime |
 | `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
@@ -409,6 +410,8 @@ Two background workers at most decode previews concurrently. They check the save
 The Gallery PNG download reuses the full preview's blob URL after the image loads. Navigation immediately disables the link until the next image is ready. The separate version 1 JSON export uses the typed settings from the selected record and remains available if its PNG cannot be loaded. Both filenames use dimensions and seed.
 
 ## Image checkpoint indexing
+
+The offline image catalog has an independent signature and uses the same RAM policy as image preflight. Images and Downloads share a single native transfer service with Chat. Rust resolves the signed catalog ID to a fixed filename, URL, size, checksum and asset type. The type selects the destination directory and inspection routine. A successful safetensors transfer indexes only the image library and refreshes the renderer without selecting a checkpoint or starting an engine.
 
 Image records share the models table with language models but have kind `image`, format `safetensors` and a tensor count in `compatibility_json`. The language-model repository scopes reads and writes to `llm`. Image inspections run one at a time on blocking workers and check path identity, size and modification time before and after reading. No tensor data is needed for header inspection. The Rust safetensors library validates ordered offsets and tensor sizes; selected UNet, VAE and text-encoder shapes identify SD 1.x or SDXL base candidates. This is not engine approval. An adapter must revalidate the file and check actual backend capabilities before loading it.
 

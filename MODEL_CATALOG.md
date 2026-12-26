@@ -16,6 +16,8 @@ The single entry is [Comfy-Org's FP16 conversion of Stable Diffusion 1.5](https:
 
 `get_image_catalog` requires no arguments or network access. The signed entry records 1,145 tensors and a 4,264,989,544-byte potential float32 copy from the safetensors header. The desktop app uses the same memory calculation as Image Studio for a single 512 × 512 image with the current system reserve. A missing RAM reading leaves the estimate unavailable.
 
+Images shows the source, license, file size, checksum and current RAM estimate before a user starts a transfer. A fresh download or reinstall requires confirmation. Downloads can display and resume an image transfer independently of Chat catalog verification. The renderer uses the bundled image ID to route the row and checks it against the verified snapshot. Rust resolves the asset again at start.
+
 ### Native model transfers
 
 The native commands accept a catalog ID, never a renderer URL or path. Each start rechecks the signed entry and Internet access. Disabling access requests a pause. Only one transfer runs at a time; startup marks interrupted work paused and never reconnects automatically. Expand a Catalog entry to start a transfer. The Downloads view shares progress and pause/resume, retry and confirmed restart actions with Catalog. A completed transfer refreshes the library and Chat model options without selecting a different model. Chat embeds the same catalog in a modal. Use in Chat resolves the exact Ready library record by size and SHA-256 before routing its ID through the usual runtime, memory and conversation-switch checks. A filename match alone never enables this action.

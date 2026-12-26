@@ -29,9 +29,9 @@ Local model import and folder-scan commands require the transient filesystem sco
 
 Imported files are opened as data. File names are normalized, reserved Windows names are rejected, and extensions are only an initial filter. Basic magic bytes and container structure are inspected before indexing.
 
-The application never loads an entire multi-gigabyte model merely to hash it. Checksums stream through a bounded buffer. Writes use a sibling temporary file and atomic rename.
+Checksums stream through a bounded buffer. Managed model downloads use a sibling partial file and publish the verified file with a same-volume hard link that fails if the destination exists.
 
-Image checkpoint import is restricted to regular dialog-granted `.safetensors` files. A bounded reader checks the eight-byte prefix, at most 4 MiB of JSON, up to 16,384 tensors, unique tensor names, supported ranks, layout and declared data length. Descriptive metadata is not trusted for classification. No pickle loader, model code execution, weight allocation or image engine is involved.
+Manual image checkpoint import is restricted to regular dialog-granted `.safetensors` files. A bounded reader checks the eight-byte prefix, at most 4 MiB of JSON, up to 16,384 tensors, unique tensor names, supported ranks, layout and declared data length. Descriptive metadata is not trusted for classification. No pickle loader, model code execution, weight allocation or image engine is involved.
 
 Image preflight accepts an indexed UUID, a nonblank prompt and optional negative text (4,096 UTF-8 bytes per field), dimensions 256-1,024 in steps of 64, 1-50 steps, guidance 1-20 and an optional seed 0-2,147,483,647. An optional `vulkanDevice` contains an unsigned 8-bit index and a display name of at most 256 UTF-8 bytes. Launch requires an exact match against a fresh probe. Only the index enters the backend flag. Paths, batch sizes, arbitrary backend strings and extra keys are rejected. Preflight does not store prompts. Identity and header checks do not authenticate tensor contents.
 
@@ -63,7 +63,8 @@ The CPU and Vulkan image packages come from the same [upstream release](https://
 
 ## Downloads and model supply chain
 
-- The model catalog is versioned and signature-verified before use.
+- Rust verifies the versioned Chat and image catalogs separately. Download requests carry a catalog ID and a restart flag. Rust resolves the signed asset and checks Internet access at each start.
+- The managed image transfer checks size, SHA-256, SD 1.x family, tensor count and expanded byte count before publication in `models/image`. A header check can retain an existing digest only when file identity, size and modification time still match. It cannot establish a new digest.
 - Entries point to explicit assets and include expected size and SHA-256.
 - Downloads use `.partial` files, enforce disk reserves, support HTTP range resume, and verify the complete checksum before atomic installation.
 - Redirects are limited and each destination must use HTTPS and pass the host policy.

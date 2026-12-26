@@ -97,9 +97,22 @@ The first verified local run used a Qwen3 4B Q4_K_M GGUF with the pinned llama.c
 
 ## Image Checkpoint Library
 
-Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDXL base `.safetensors` file. The app indexes the original file in place. Search by name, family or path. Recheck after moving or replacing a file. Removing the library record leaves the original on disk.
+Open **Images** to add an existing checkpoint or review the optional [Stable Diffusion 1.5 FP16 checkpoint](https://huggingface.co/Comfy-Org/stable-diffusion-1.5/blob/4fddeb7f9096623f1b77f4708feb96126a08a0cf/v1-5-pruned-emaonly-fp16.safetensors). Browsing the signed catalog and checking RAM work offline. No weights ship with the app.
 
-**Header checked** means the tensor layout and selected component markers passed inspection. It is not a checksum, engine compatibility result or generation test. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are outside this checkpoint.
+### Download Stable Diffusion 1.5
+
+1. In **Images**, expand **Get a checkpoint** if you already have models. Review **Source, license and checksum** and the [CreativeML Open RAIL-M license](https://huggingface.co/spaces/CompVis/stable-diffusion-license). The file is 2.13 GB. Allow an extra 512 MiB of free disk space.
+2. Check the estimate for a 512 × 512 image. If RAM is low, the panel shows how much more to free before generation. You can still download the file.
+3. To proceed, enable **Settings > Internet access**, return to **Images**, choose **Download** and confirm. The checkpoint and image runtime are installed separately.
+4. Use **Images** or **Downloads** to pause or resume. Interrupted transfers stay paused after restart. A restart from zero requires confirmation.
+
+After checking the file size, SHA-256 and tensor layout, the app adds the checkpoint to **Images**. **SHA-256 verified** records the successful download check. Generating an image requires a fresh RAM check and an explicit action.
+
+### Import a local checkpoint
+
+Choose **Import checkpoint** and select a trusted single-file SD 1.x or SDXL base `.safetensors` file. The app indexes it in place. **Header checked** means the tensor layout and selected component markers passed inspection. Matching a catalog filename and size alone leaves the checksum unverified. Standalone LoRAs, split pipelines and pickle-based `.ckpt` files are unsupported.
+
+Search by name, family or path. Recheck after replacing a file. Removing a library record leaves the file on disk. For a previously downloaded checkpoint, **Reinstall** can verify the existing file and restore its record.
 
 ### Estimate RAM before generation
 
@@ -121,7 +134,7 @@ On a uniquely matched NVIDIA GPU, the **VRAM** meter shows free and total memory
 
 ### First image on CPU or Vulkan (experimental)
 
-1. Stop any loaded Chat model. Install the runtime for your chosen device and import a trusted single-file SD 1.x checkpoint in **Images**. Leave **CPU** selected or detect and select your Vulkan GPU.
+1. Stop any loaded Chat model. Install the runtime for your chosen device and download or import an SD 1.x checkpoint in **Images**. Leave **CPU** selected or detect and select your Vulkan GPU.
 2. Open its memory icon. Try `A red ceramic cup on a white table`, 512 x 512, 8 steps, CFG 7 and seed 42.
 3. Select **Check RAM**. If RAM is sufficient, select **Generate image**. The app checks the package, selected device, file and RAM again. An unavailable or over-budget reading blocks launch.
 4. Switch to Hardware and back. The job shows its stage and elapsed time. As the runtime reports sampling steps, the bar shows the completed count and an estimate of sampling time left when available. PNG processing and saving follow the last step.
