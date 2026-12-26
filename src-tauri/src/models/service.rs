@@ -124,7 +124,7 @@ impl ModelService {
     ) -> AppResult<(GrantedModelFile, ImagePreflight)> {
         let (file, report) = self.check_image(request)?;
         if report.fit == crate::scheduler::resource_policy::FitLabel::NotRecommended {
-            return Err(AppError::Engine("Insufficient available RAM after the system reserve. Free memory or reduce the resolution.".into()));
+            return Err(AppError::Engine("Insufficient available RAM after the system reserve. Run Check RAM again to see the current options.".into()));
         }
         Ok((file, report))
     }

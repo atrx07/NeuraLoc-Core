@@ -162,6 +162,20 @@ mod tests {
         let json = serde_json::to_value(report).unwrap();
         assert_eq!(json["fit"], "not_recommended");
         assert_eq!(
+            json["smallerSize"],
+            serde_json::json!({
+                "width": 256, "height": 256,
+                "estimatedRamBytes": 2_132_696_762 + 4_264_989_544 + gib + gib / 4,
+            })
+        );
+        let tight = MemoryInfo {
+            total_bytes: 16 * gib,
+            available_bytes: 2_132_696_762 + 4_264_989_544 + 3 * gib + 448 * 448 * 4096,
+        };
+        let next = serde_json::to_value(bundled().unwrap().snapshot(&tight)).unwrap();
+        assert_eq!(next["estimate"]["smallerSize"]["width"], 448);
+        assert_eq!(next["estimate"]["smallerSize"]["height"], 448);
+        assert_eq!(
             json["vramEstimate"]["storedTotalBytes"],
             2_132_696_762 + 2 * gib
         );

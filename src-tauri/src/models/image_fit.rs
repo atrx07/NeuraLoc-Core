@@ -9,6 +9,9 @@ use crate::{
 };
 
 const GIB: u64 = 1 << 30;
+const MIN_SIDE: u32 = 256;
+const MAX_SIDE: u32 = 1024;
+const SIDE_STEP: u32 = 64;
 pub(crate) const IMAGE_VRAM_RESERVE_GIB: u64 = 1;
 
 #[derive(Deserialize)]
@@ -46,6 +49,68 @@ impl ImageVramEstimate {
     }
 }
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SizeEstimate {
+    width: u32,
+    height: u32,
+    estimated_ram_bytes: u64,
+}
+
+impl SizeEstimate {
+    // Prefer the original aspect ratio, then the nearest ratio at the largest
+    // area. Compare relative errors as fractions so portrait and landscape
+    // requests give transposed answers. Each side is at most MAX_SIDE.
+    fn preferred_to(&self, other: &Self, width: u32, height: u32) -> bool {
+        let error = |size: &Self| {
+            let a = u64::from(size.width) * u64::from(height);
+            let b = u64::from(size.height) * u64::from(width);
+            (a.abs_diff(b), a.max(b))
+        };
+        let (a, b) = error(self);
+        let (c, d) = error(other);
+        match (a * d).cmp(&(c * b)) {
+            std::cmp::Ordering::Equal => self.width * self.height > other.width * other.height,
+            order => order.is_lt(),
+        }
+    }
+}
+
+// Called only for an over-budget request. When nothing fits, return the
+// smallest supported size so the UI can explain the remaining shortfall.
+fn smaller_size(
+    width: u32,
+    height: u32,
+    fixed_bytes: u64,
+    bytes_per_pixel: u64,
+    usable_bytes: u64,
+) -> Option<SizeEstimate> {
+    if (width, height) == (MIN_SIDE, MIN_SIDE) {
+        return None;
+    }
+    // All candidates are bounded by the already checked original dimensions.
+    let estimate = |w: u32, h: u32| SizeEstimate {
+        width: w,
+        height: h,
+        estimated_ram_bytes: fixed_bytes + u64::from(w) * u64::from(h) * bytes_per_pixel,
+    };
+    let mut best = estimate(MIN_SIDE, MIN_SIDE);
+    if best.estimated_ram_bytes <= usable_bytes {
+        for w in (MIN_SIDE..=width).step_by(SIDE_STEP as usize) {
+            for h in (MIN_SIDE..=height).step_by(SIDE_STEP as usize) {
+                let candidate = estimate(w, h);
+                if candidate.estimated_ram_bytes > usable_bytes {
+                    break;
+                }
+                if candidate.preferred_to(&best, width, height) {
+                    best = candidate;
+                }
+            }
+        }
+    }
+    Some(best)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreflight {
@@ -58,6 +123,8 @@ pub struct ImagePreflight {
     reserved_ram_bytes: u64,
     available_ram_bytes: u64,
     usable_ram_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    smaller_size: Option<SizeEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) vram_estimate: Option<ImageVramEstimate>,
 }
@@ -105,6 +172,18 @@ impl ImageRequest {
     }
 }
 
+fn validate_dimensions(width: u32, height: u32) -> AppResult<()> {
+    if [width, height]
+        .iter()
+        .any(|&n| !(MIN_SIDE..=MAX_SIDE).contains(&n) || n % SIDE_STEP != 0)
+    {
+        return Err(AppError::InvalidSetting(
+            "Use dimensions from 256 to 1,024 pixels in multiples of 64.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_parameters(
     width: u32,
     height: u32,
@@ -112,15 +191,8 @@ pub(crate) fn validate_parameters(
     cfg_scale: f64,
     seed: Option<u32>,
 ) -> AppResult<()> {
+    validate_dimensions(width, height)?;
     let invalid = |s: &str| AppError::InvalidSetting(s.into());
-    if [width, height]
-        .iter()
-        .any(|&n| !(256..=1024).contains(&n) || n % 64 != 0)
-    {
-        return Err(invalid(
-            "Use dimensions from 256 to 1,024 pixels in multiples of 64.",
-        ));
-    }
     if !(1..=50).contains(&steps) || !(1.0..=20.0).contains(&cfg_scale) {
         return Err(invalid("Use 1-50 steps and a guidance scale from 1 to 20."));
     }
@@ -159,6 +231,7 @@ impl ImagePreflight {
         include_vulkan: bool,
         memory: &MemoryInfo,
     ) -> AppResult<Self> {
+        validate_dimensions(width, height)?;
         if memory.total_bytes == 0 || memory.available_bytes > memory.total_bytes {
             return Err(AppError::Probe(
                 "Current RAM is unknown. Retry the memory check.".into(),
@@ -211,6 +284,18 @@ impl ImagePreflight {
             memory.available_bytes,
             0,
         );
+        let usable_ram_bytes = memory.available_bytes.saturating_sub(reserved_ram_bytes);
+        let smaller_size = if fit == FitLabel::NotRecommended {
+            smaller_size(
+                width,
+                height,
+                estimated_ram_bytes - activation_bytes,
+                bytes_per_pixel,
+                usable_ram_bytes,
+            )
+        } else {
+            None
+        };
         Ok(ImagePreflight {
             fit,
             confidence: FitConfidence::Low,
@@ -220,7 +305,8 @@ impl ImagePreflight {
             estimated_ram_bytes,
             reserved_ram_bytes,
             available_ram_bytes: memory.available_bytes,
-            usable_ram_bytes: memory.available_bytes.saturating_sub(reserved_ram_bytes),
+            usable_ram_bytes,
+            smaller_size,
             vram_estimate,
         })
     }
@@ -264,6 +350,10 @@ mod tests {
                 json!({"index":0,"name":"GPU","vram":{"freeBytes":1}}),
             ),
             ("vramEstimate", json!({"storedTotalBytes":1})),
+            (
+                "smallerSize",
+                json!({"width":256,"height":256,"estimatedRamBytes":1}),
+            ),
             ("vulkanDevice", json!({"index":0,"name":"GPU\n--model"})),
             ("vulkanDevice", json!({"index":0,"name":"x".repeat(257)})),
             ("vulkanDevice", json!({"index":0,"name":""})),
@@ -272,6 +362,110 @@ mod tests {
             value[field] = bad;
             if let Ok(request) = serde_json::from_value::<ImageRequest>(value) {
                 assert!(request.validate().is_err(), "{field}");
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_square_includes_the_reserve_and_matches_a_fresh_check() {
+        let mut memory = MemoryInfo {
+            total_bytes: 16 * GIB,
+            available_bytes: 10 * GIB,
+        };
+        let check = |side, sample: &MemoryInfo| {
+            ImagePreflight::estimate("SD 1.x", 2 * GIB, 4 * GIB, (side, side), false, sample)
+                .unwrap()
+        };
+        let report = check(512, &memory);
+        assert_eq!(report.fit, FitLabel::Tight);
+        assert!(serde_json::to_value(report)
+            .unwrap()
+            .get("smallerSize")
+            .is_none());
+        memory.available_bytes -= 1;
+        let too_large = check(512, &memory);
+        assert_eq!(too_large.fit, FitLabel::NotRecommended);
+        let option = too_large.smaller_size.unwrap();
+        assert_eq!((option.width, option.height), (448, 448));
+        let smaller = check(448, &memory);
+        assert_eq!(option.estimated_ram_bytes, smaller.estimated_ram_bytes);
+        assert_ne!(smaller.fit, FitLabel::NotRecommended);
+        // A later reading can still block this size.
+        memory.available_bytes = smaller.estimated_ram_bytes + smaller.reserved_ram_bytes - 1;
+        assert_eq!(check(448, &memory).fit, FitLabel::NotRecommended);
+        memory.available_bytes += 1;
+        assert_eq!(check(512, &memory).smaller_size, Some(option));
+    }
+
+    #[test]
+    fn closest_shape_is_symmetric_and_never_enlarges_either_side() {
+        let shape = |width, height, area| {
+            let choice = smaller_size(width, height, 0, 1, area).unwrap();
+            (choice.width, choice.height)
+        };
+        assert_eq!(shape(1024, 768, 768 * 576), (768, 576));
+        assert_eq!(shape(768, 1024, 768 * 576), (576, 768));
+        // No exact 10:7 option exists on this grid below 640 × 448.
+        assert_eq!(shape(640, 448, 448 * 320), (448, 320));
+        assert_eq!(shape(448, 640, 448 * 320), (320, 448));
+        assert_eq!(shape(256, 1024, 256 * 512), (256, 512));
+    }
+
+    #[test]
+    fn no_size_fits_reports_the_minimum_once_even_below_reserve() {
+        let memory = MemoryInfo {
+            total_bytes: 16 * GIB,
+            available_bytes: GIB,
+        };
+        let check = |side| {
+            ImagePreflight::estimate("SDXL base", 2 * GIB, 4 * GIB, (side, side), true, &memory)
+                .unwrap()
+        };
+        let report = check(1024);
+        assert_eq!(report.usable_ram_bytes, 0);
+        let minimum = check(256);
+        assert_eq!(minimum.fit, FitLabel::NotRecommended);
+        assert!(minimum.smaller_size.is_none());
+        assert_eq!(minimum.estimated_ram_bytes, 8 * GIB + 384 * (1 << 20));
+        assert_eq!(
+            serde_json::to_value(report).unwrap()["smallerSize"],
+            json!({
+                "width": 256, "height": 256, "estimatedRamBytes": minimum.estimated_ram_bytes,
+            })
+        );
+    }
+
+    #[test]
+    fn every_sdxl_suggestion_is_valid_on_both_routes_and_rechecks_with_the_same_cost() {
+        let memory = MemoryInfo {
+            total_bytes: 32 * GIB,
+            available_bytes: 19 * GIB,
+        };
+        for width in (MIN_SIDE..=MAX_SIDE).step_by(SIDE_STEP as usize) {
+            for height in (MIN_SIDE..=MAX_SIDE).step_by(SIDE_STEP as usize) {
+                let check = |w, h, gpu| {
+                    ImagePreflight::estimate("SDXL base", 4 * GIB, 8 * GIB, (w, h), gpu, &memory)
+                        .unwrap()
+                };
+                let report = check(width, height, true);
+                assert_eq!(
+                    report.smaller_size,
+                    check(width, height, false).smaller_size
+                );
+                if report.fit != FitLabel::NotRecommended {
+                    assert!(report.smaller_size.is_none());
+                    continue;
+                }
+                let candidate = report.smaller_size.unwrap();
+                let (w, h) = (candidate.width, candidate.height);
+                assert!(w <= width && h <= height && w * h < width * height);
+                let next = check(w, h, true);
+                assert_ne!(next.fit, FitLabel::NotRecommended);
+                assert_eq!(candidate.estimated_ram_bytes, next.estimated_ram_bytes);
+                assert!(
+                    next.vram_estimate.unwrap().stored_total_bytes
+                        < report.vram_estimate.unwrap().stored_total_bytes
+                );
             }
         }
     }
