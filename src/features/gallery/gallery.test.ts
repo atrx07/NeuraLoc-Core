@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageParameters } from "../../types/domain";
+import { imageExport } from "./export";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -9,6 +10,33 @@ afterEach(() => {
 });
 
 describe("Gallery", () => {
+  it("exports only portable settings and preserves zero, precision and Unicode", () => {
+    const settings = {
+      modelName: "水彩 #1 & 2", packageId: "sd-cpu", sampler: "euler", backend: "cpu",
+      width: 512, height: 768, steps: 9, cfgScale: 6.5, seed: 0,
+    };
+    const record = {
+      ...settings, modelId: "private-local-id", path: "C:/private/file.png",
+      memory: { estimatedRamBytes: 1, peakWorkingSetBytes: null },
+      prompt: "private prompt", negativePrompt: "private negative prompt", extra: "future field",
+    };
+    const files = imageExport(record);
+    expect(files.pngName).toBe("neuraloc-512x768-seed-0.png");
+    expect(files.settingsName).toBe("neuraloc-512x768-seed-0.json");
+    const [header, encoded] = files.settingsUrl.split(",");
+    expect(header).toBe("data:application/json;charset=utf-8");
+    expect(JSON.parse(decodeURIComponent(encoded))).toEqual({ schemaVersion: 1, ...settings });
+  });
+
+  it("does not derive filenames from model labels or package identifiers", () => {
+    const files = imageExport({
+      modelName: "../outside", packageId: "unsafe/name", modelId: "local-id",
+      sampler: "euler", backend: "cpu", width: 1024, height: 256, steps: 50, cfgScale: 20, seed: 2147483647,
+    });
+    expect(files.pngName).toBe("neuraloc-1024x256-seed-2147483647.png");
+    expect(files.settingsName).toBe("neuraloc-1024x256-seed-2147483647.json");
+  });
+
   it("keeps the browser demo independent of local outputs", async () => {
     vi.stubGlobal("window", {});
     expect(await bridge.listImageOutputs(100)).toEqual({ items: [], total: 0, page: 0, pageCount: 1 });

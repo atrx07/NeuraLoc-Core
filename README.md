@@ -129,7 +129,9 @@ The CPU runtime generates one image at a time. The fixture and simulated UI flow
 
 Open **Gallery** from the sidebar or a completed image job. The newest images appear first, 12 per page. Select a thumbnail to inspect the PNG, checkpoint, seed, dimensions, steps, CFG scale, sampler, runtime and saved path. Use the left and right arrow keys to move within the page and Esc to close.
 
-**Reuse settings** opens the original indexed checkpoint in Image Studio. Enter a new prompt and check CPU fit before generating. Gallery keeps the settings and leaves both prompt fields blank.
+- **Save PNG** downloads the full-resolution image shown in the viewer. The app strips embedded text and metadata. The link becomes available once the full preview loads.
+- **Settings JSON** downloads the checkpoint name, runtime, backend, sampler, dimensions, steps, guidance scale and seed. Both exports share a filename based on dimensions and seed. The JSON omits prompts, file paths, local IDs and memory readings. Settings can still be exported when the original PNG is missing.
+- **Reuse settings** opens the original indexed checkpoint in Image Studio. Enter a new prompt and check CPU fit before generating. Gallery keeps the settings and leaves both prompt fields blank.
 
 Files stay under `outputs/images` in app data. The Gallery index survives restarts. If a PNG is missing or unreadable, its record stays visible. Restore the original file at the displayed path and select **Refresh Gallery**. Gallery only lists images saved by the desktop app.
 

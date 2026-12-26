@@ -78,6 +78,12 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::ge
 
 The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. The test removes its temporary output and checks that no owned child is left running.
 
+### Gallery desktop checks
+
+In a disposable profile, open a saved image and use **Save PNG** and **Settings JSON**. Compare the decoded PNG pixels and dimensions with the full original, and check that embedded text is absent. Check the exported settings against the displayed values, including seed zero. Verify that the JSON excludes paths, IDs, prompts and memory figures.
+
+Use the arrow keys from an export link to move among valid, missing and invalid records. A missing file still permits settings export. An invalid record offers neither download. Move back with the keyboard, verify the new PNG link and press Esc. Repeat at the minimum desktop size of 900 × 620.
+
 ## Packaging
 
 Production packaging uses `npm.cmd run tauri build`. Native engine packages and the catalog are versioned separately and verified during installation. Portable mode is a data-location option, not an unsigned repack of the application.

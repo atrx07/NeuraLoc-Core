@@ -2,7 +2,13 @@ import { useEffect, useState } from "react";
 import { ImageOff, LoaderCircle } from "lucide-react";
 import { bridge } from "../../services/bridge";
 
-export function ImagePreview({ id, thumbnail = false }: { id: string; thumbnail?: boolean }) {
+interface ImagePreviewProps {
+  id: string;
+  thumbnail?: boolean;
+  onReady?: (url: string) => void;
+}
+
+export function ImagePreview({ id, thumbnail = false, onReady }: ImagePreviewProps) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
 
@@ -29,5 +35,5 @@ export function ImagePreview({ id, thumbnail = false }: { id: string; thumbnail?
     {!thumbnail && <small>Restore the original PNG at the saved path, then refresh Gallery.</small>}
   </span>;
   if (!url) return <span className="image-preview-message"><LoaderCircle size={18} className="spin" aria-label="Loading image" /></span>;
-  return <img src={url} alt={thumbnail ? "" : "Generated image"} onError={() => setError("Preview unavailable")} />;
+  return <img src={url} alt={thumbnail ? "" : "Generated image"} onLoad={() => onReady?.(url)} onError={() => setError("Preview unavailable")} />;
 }

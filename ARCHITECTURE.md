@@ -401,6 +401,8 @@ Each job stages prompts and CLI output beside the Gallery in `outputs/.pending-i
 
 Two background workers at most decode previews concurrently. They check the saved dimensions and re-encode the pixels for binary IPC. Thumbnail requests average 2 × 2 or 4 × 4 blocks in place, preserving aspect ratio and limiting the longer side to 256 pixels. No thumbnail files are written. The renderer releases blob URLs on navigation. Settings reuse opens an editable form for the original ready model and requires a new prompt and CPU preflight.
 
+The Gallery PNG download reuses the full preview's blob URL after the image loads. Navigation immediately disables the link until the next image is ready. The separate version 1 JSON export uses the typed settings from the selected record and remains available if its PNG cannot be loaded. Both filenames use dimensions and seed.
+
 ## Image checkpoint indexing
 
 Image records share the models table with language models but have kind `image`, format `safetensors` and a tensor count in `compatibility_json`. The language-model repository scopes reads and writes to `llm`. Image inspections run one at a time on blocking workers and check path identity, size and modification time before and after reading. No tensor data is needed for header inspection. The Rust safetensors library validates ordered offsets and tensor sizes; selected UNet, VAE and text-encoder shapes identify SD 1.x or SDXL base candidates. This is not engine approval. An adapter must revalidate the file and check actual backend capabilities before loading it.

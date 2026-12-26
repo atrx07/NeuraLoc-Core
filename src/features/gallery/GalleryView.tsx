@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, ImageOff, ImagePlus, Images, LoaderCircle, RefreshCw, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileJson, ImageOff, ImagePlus, Images, LoaderCircle, RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageOutput, ImagePage } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { ImagePreview } from "../images/ImagePreview";
+import { imageExport } from "./export";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -13,25 +14,41 @@ function savedAt(value: string) {
   return Number.isNaN(time) ? "Unknown date" : dateFormat.format(time);
 }
 
-function Preview({ item, thumbnail }: { item: ImageOutput; thumbnail?: boolean }) {
+function Preview({ item, thumbnail, onReady }: { item: ImageOutput; thumbnail?: boolean; onReady?: (url: string) => void }) {
   if (!item.parameters) return <span className="image-preview-message"><ImageOff size={21} aria-hidden />Invalid record</span>;
-  return <ImagePreview key={item.id} id={item.id} thumbnail={thumbnail} />;
+  return <ImagePreview key={item.id} id={item.id} thumbnail={thumbnail} onReady={onReady} />;
 }
 
 function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initial: number; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const reuse = useAppStore((state) => state.reuseImageSettings);
   const [index, setIndex] = useState(initial);
+  const [png, setPng] = useState<string>();
   const item = items[index];
   const p = item.parameters;
+  const files = p && imageExport(p);
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
   }, []);
 
+  useLayoutEffect(() => {
+    // Moving between images can remove the focused link or disable a navigation
+    // button. Keep arrow keys working inside the open dialog.
+    const focused = document.activeElement;
+    if (dialog.current?.open && (!dialog.current.contains(focused) || focused?.matches(":disabled, a:not([href])"))) {
+      title.current?.focus({ preventScroll: true });
+    }
+  }, [index]);
+
   function move(delta: number) {
-    setIndex((current) => Math.max(0, Math.min(items.length - 1, current + delta)));
+    const next = index + delta;
+    if (next < 0 || next >= items.length) return;
+    // The full preview owns its URL. Drop the link as soon as that image changes.
+    setPng(undefined);
+    setIndex(next);
   }
 
   return <dialog ref={dialog} className="gallery-dialog" aria-labelledby="image-detail-title" onCancel={onClose}
@@ -42,13 +59,23 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
       }
     }}>
     <header>
-      <h2 id="image-detail-title">Image details</h2>
+      <h2 id="image-detail-title" ref={title} tabIndex={-1}>Image details</h2>
+      {files && <div className="gallery-exports">
+        <a className="secondary-button" download={files.pngName} href={png} aria-disabled={!png}
+          title={png ? "Download the full-size image without embedded metadata" : "A full-size preview is required"}>
+          <Download size={15} aria-hidden /> Save PNG
+        </a>
+        <a className="secondary-button" download={files.settingsName} href={files.settingsUrl}
+          title="Download the model name, runtime and generation settings without prompts or file paths">
+          <FileJson size={15} aria-hidden /> Settings JSON
+        </a>
+      </div>}
       <span aria-live="polite">{index + 1} of {items.length}</span>
       <button className="icon-button" type="button" aria-label="Previous image" title="Previous image (←)" disabled={index === 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
       <button className="icon-button" type="button" aria-label="Next image" title="Next image (→)" disabled={index === items.length - 1} onClick={() => move(1)}><ChevronRight size={16} /></button>
       <button className="icon-button" type="button" aria-label="Close image details" title="Close (Esc)" onClick={onClose}><X size={16} /></button>
     </header>
-    <div className="gallery-viewer"><Preview item={item} /></div>
+    <div className="gallery-viewer"><Preview item={item} onReady={setPng} /></div>
     <section key={item.id} className="gallery-info">
       <time dateTime={item.createdAt}>{savedAt(item.createdAt)}</time>
       {p ? <>
