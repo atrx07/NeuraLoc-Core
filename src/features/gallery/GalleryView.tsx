@@ -5,6 +5,7 @@ import { useAppStore } from "../../stores/app-store";
 import type { ImageOutput, ImagePage } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { ImagePreview } from "../images/ImagePreview";
+import { VramHistory } from "../images/ImageVram";
 import { imageExport } from "./export";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -94,6 +95,7 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
           {p.vulkanDevice && <div className="gallery-device"><dt>Device</dt><dd>Vulkan {p.vulkanDevice.index} · {p.vulkanDevice.name}</dd></div>}
           <div><dt>Runtime</dt><dd>{p.packageId}</dd></div>
         </dl>
+        {p.memory?.vram && <VramHistory report={p.memory.vram} />}
       </> : <p>The saved settings could not be verified.</p>}
       {item.path && <div className="gallery-path"><span>Saved PNG</span><p>{item.path}</p></div>}
       {p && <div className="gallery-reuse">

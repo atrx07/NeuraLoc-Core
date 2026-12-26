@@ -5,6 +5,7 @@ import { imageRunning, useAppStore } from "../../stores/app-store";
 import type { ImageJob } from "../../types/domain";
 import { formatBytes } from "../../utils/format";
 import { ImagePreview } from "./ImagePreview";
+import { VramHistory } from "./ImageVram";
 
 const labels = {
   preparing: "Checking runtime and memory",
@@ -76,6 +77,7 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
       Estimated RAM {formatBytes(job.memory.estimatedRamBytes)}
       {" · "}Peak working set {job.memory.peakWorkingSetBytes === null ? "unavailable" : formatBytes(job.memory.peakWorkingSetBytes)}
     </p>}
+    {job.memory?.vram && <VramHistory report={job.memory.vram} active={job.phase === "running"} />}
     {(job.error || error) && <p role="alert">{job.error || error}</p>}
     {job.phase === "completed" && <ImagePreview id={job.id} />}
     {job.path && <p className="image-path">{job.path}</p>}

@@ -3,6 +3,7 @@ import { CircuitBoard, LoaderCircle, RefreshCw } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { DetectedVulkanDevice, VulkanDevice } from "../../types/domain";
+import { VramSnapshot } from "./ImageVram";
 
 export interface ImageTarget {
   device: VulkanDevice | null;
@@ -58,10 +59,13 @@ export function ImageDevicePicker({ target, onChange, running }: {
 
   if (running) return null;
   const unavailable = device && !ready;
+  const vram = device && ready ? devices.find((d) => d.index === device.index && d.name === device.name)?.vram : undefined;
   const warning = error || (unavailable && !probing ? "The selected GPU changed. Choose a device to continue." : "");
   let hint = "CPU is the default. Detect GPUs with the experimental Vulkan runtime.";
   if (probing) hint = "Verifying the Vulkan runtime…";
-  else if (device) hint = "Experimental Vulkan · The RAM check covers system memory only. GPU memory may still run out.";
+  else if (device) hint = vram
+    ? "Experimental Vulkan · Check RAM covers system memory only. GPU memory needs vary by checkpoint."
+    : "Experimental Vulkan · VRAM reading unavailable. Check RAM covers system memory only.";
   else if (devices.length) hint = `${devices.length} Vulkan ${devices.length === 1 ? "device" : "devices"} detected. Select a GPU to use experimental Vulkan.`;
   return <div className="image-device">
     <label htmlFor="image-device">Compute device</label>
@@ -75,6 +79,7 @@ export function ImageDevicePicker({ target, onChange, running }: {
       {probing ? <LoaderCircle className="spin" size={16} /> : devices.length ? <RefreshCw size={16} /> : <CircuitBoard size={16} />}
       {probing ? "Detecting…" : devices.length ? "Refresh devices" : "Detect Vulkan"}
     </button>
+    {vram && <VramSnapshot reading={vram} />}
     {warning ? <p role="alert">{warning} {error && <button type="button" onClick={() => setView("models")}>Open Model Manager</button>}</p>
       : <p role="status">{hint}</p>}
   </div>;

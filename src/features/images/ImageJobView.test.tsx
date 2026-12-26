@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ImageJob } from "../../types/domain";
 import { ImageJobView } from "./ImageJobView";
+import { VramSnapshot } from "./ImageVram";
 
 const job: ImageJob = {
   id: "test-job", modelId: "test-model", phase: "running", elapsedSeconds: 92,
@@ -15,6 +16,27 @@ function render(changes: Partial<ImageJob> = {}) {
 }
 
 describe("Image job progress", () => {
+  it("shows a GPU-wide reading at detection without implying a model fit", () => {
+    const html = renderToStaticMarkup(<VramSnapshot reading={{ freeBytes: 7522 * 2 ** 20, totalBytes: 8151 * 2 ** 20 }} />);
+    expect(html).toContain('aria-label="Free VRAM at detection"');
+    expect(html).toContain("7.35 GiB free of 7.96 GiB");
+    expect(html).toContain("All apps");
+  });
+
+  it("keeps the launch reading separate from in-job samples and preserves zero free memory", () => {
+    const vulkanDevice = { index: 1, name: "Test GPU" };
+    const vram = { totalBytes: 8 * 2 ** 30, freeAtLaunchBytes: 7 * 2 ** 30, lowestFreeBytes: null, samples: 0 };
+    const memory = { estimatedRamBytes: 2 ** 30, peakWorkingSetBytes: null, vram };
+    expect(render({ vulkanDevice, memory })).toContain("Waiting for a sample");
+    expect(render({ vulkanDevice, memory, phase: "completed" })).toContain("No samples during generation");
+    const measured = { ...memory, vram: { ...vram, lowestFreeBytes: 0, samples: 2 } };
+    const html = render({ vulkanDevice, memory: measured, phase: "completed" });
+    expect(html).toContain("VRAM across all apps");
+    expect(html).toContain("7.00 GiB free of 8.00 GiB at launch");
+    expect(html).toContain("Lowest free 0 MiB · 2 samples");
+    expect(render({ vulkanDevice })).not.toContain("VRAM across all apps");
+  });
+
   it("shows the selected GPU throughout the job", () => {
     const vulkanDevice = { index: 1, name: "Test GPU" };
     expect(render({ vulkanDevice })).toContain("Generating on Vulkan");

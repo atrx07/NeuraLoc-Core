@@ -115,6 +115,8 @@ For experimental GPU support, install **stable-diffusion.cpp Vulkan runtime** se
 
 In **Images**, select **Detect Vulkan**. This works before importing a checkpoint. After detection, choose a GPU in **Compute device**. CPU stays selected until you choose a GPU. **Refresh devices** checks the list again. If the index or name changes, select a device again. Switching devices clears the RAM report and keeps your prompt. Reopening Images starts with CPU.
 
+On a uniquely matched NVIDIA GPU, the **VRAM** meter shows free and total memory at detection. Use **Refresh devices** for a new reading. A missing or ambiguous reading leaves the GPU selectable.
+
 **Verified** here means the runtime probes passed. A checkpoint still needs to fit and run successfully on the selected hardware.
 
 ### First image on CPU or Vulkan (experimental)
@@ -126,6 +128,8 @@ In **Images**, select **Detect Vulkan**. This works before importing a checkpoin
 5. Wait for **Image saved** and check the preview and saved path. Run again and use **Stop generation** before saving to check cancellation.
 
 After launch, compare **Estimated RAM** with **Peak working set** in Image Studio or Gallery. The first value comes from the launch check. The second is the highest resident memory Windows reported for the image process. It excludes dedicated GPU memory. If the reading is unavailable, generation can still finish. Older images may have neither value.
+
+For supported NVIDIA GPUs, **VRAM across all apps** shows free memory at launch and the lowest free amount observed during generation. Gallery saves these readings and the sample count. Other apps can change the readings, and short peaks may fall between samples. A short job may finish with only a launch reading. **Check RAM** continues to assess system memory only.
 
 The app runs one image job at a time. The CPU and Vulkan packages passed their model-free checks. Real SD checkpoint runs are still pending on both routes. See [Development](DEVELOPMENT.md) for the opt-in local test.
 
