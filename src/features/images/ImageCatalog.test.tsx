@@ -9,6 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const gib = 2 ** 30;
 const estimate: ImagePreflight = {
+  family: "SD 1.x",
   fit: "not_recommended", confidence: "low", weightBytes: 6 * gib,
   vramEstimate: { storedTotalBytes: 4 * gib, fp32TotalBytes: 6 * gib, reserveBytes: gib },
   activationBytes: gib, workspaceBytes: gib, estimatedRamBytes: 8 * gib,

@@ -5,6 +5,7 @@ import { ImageRamAdvice } from "./ImageRamAdvice";
 
 const gib = 2 ** 30;
 const report: ImagePreflight = {
+  family: "SD 1.x",
   fit: "not_recommended", confidence: "low",
   weightBytes: 6 * gib, activationBytes: 2 * gib, workspaceBytes: gib,
   estimatedRamBytes: 9 * gib, reservedRamBytes: 2 * gib, availableRamBytes: 10 * gib, usableRamBytes: 8 * gib,

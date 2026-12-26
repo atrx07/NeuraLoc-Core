@@ -470,6 +470,7 @@ fn gallery_reopens_vulkan_estimates_without_telemetry_and_accepts_pre_estimate_h
         .parameters
         .unwrap();
     assert_eq!(saved.memory.unwrap().vram_estimate, memory.vram_estimate);
+    assert_eq!(saved.memory.unwrap().ram_at_launch, memory.ram_at_launch);
     let mut old = serde_json::to_value(saved).unwrap();
     old["memory"]
         .as_object_mut()
@@ -504,12 +505,110 @@ fn saved_vram_estimates_reject_inconsistent_numbers_and_cpu_jobs() {
         ("storedTotalBytes", u64::MAX),
         ("fp32TotalBytes", 1),
         ("fp32TotalBytes", 1 << 53),
+        // Separately plausible VRAM totals must agree with the saved RAM buffers.
+        ("fp32TotalBytes", (1792 << 20) + 1),
     ] {
         let mut json = serde_json::to_value(memory).unwrap();
         json["vramEstimate"][field] = value.into();
         let changed: ImageMemory = serde_json::from_value(json).unwrap();
         assert!(!changed.valid_for(ImageBackend::Vulkan));
     }
+}
+
+#[test]
+fn gallery_reopens_an_sdxl_launch_budget_and_reads_older_reports_without_one() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let input = request();
+    let estimate = ImagePreflight::estimate(
+        "SDXL base",
+        4 << 30,
+        8 << 30,
+        (input.width, input.height),
+        false,
+        &crate::hardware::MemoryInfo {
+            total_bytes: 40 << 30,
+            available_bytes: 19 << 30,
+        },
+    )
+    .unwrap();
+    let memory = ImageMemory::at_launch(&estimate, None);
+    let id = Uuid::new_v4();
+    let stage = output::Stage::new(&dir.0, id).unwrap();
+    fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
+    let params = repository::ImageParameters::new(&input, "Fixture".into(), 0, Some(memory));
+    stage.publish(&app.database, &params).unwrap();
+    drop(app);
+
+    let app = AppState::new(&dir.0).unwrap();
+    let row = || {
+        repository::get(&app.database, &dir.0, id)
+            .unwrap()
+            .parameters
+    };
+    let mut saved = serde_json::to_value(row().unwrap()).unwrap();
+    let launch = &saved["memory"]["ramAtLaunch"];
+    assert_eq!(launch["family"], "SDXL base");
+    assert_eq!(launch["usableRamBytes"], 15u64 << 30);
+    let report = serde_json::to_value(&estimate).unwrap();
+    for (key, value) in launch.as_object().unwrap() {
+        assert_eq!(&report[key], value);
+    }
+    let update = |value: &serde_json::Value| {
+        app.database
+            .connection()
+            .execute(
+                "UPDATE outputs SET metadata_json=?1 WHERE id=?2",
+                rusqlite::params![value.to_string(), id.to_string()],
+            )
+            .unwrap();
+    };
+    for (key, bad) in [
+        ("weightBytes", serde_json::json!(u64::MAX)),
+        ("activationBytes", serde_json::json!(0)),
+        ("workspaceBytes", serde_json::json!(1)),
+        ("usableRamBytes", serde_json::json!(17u64 << 30)),
+        ("reservedRamBytes", serde_json::json!(21u64 << 30)),
+        ("availableRamBytes", serde_json::json!(1u64 << 53)),
+        ("family", serde_json::json!("private model name")),
+    ] {
+        let mut invalid = saved.clone();
+        invalid["memory"]["ramAtLaunch"][key] = bad;
+        update(&invalid);
+        assert!(row().is_none(), "{key}");
+    }
+    saved["memory"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ramAtLaunch");
+    update(&saved);
+    let legacy = row().unwrap().memory.unwrap();
+    assert!(legacy.ram_at_launch.is_none());
+    assert_eq!(legacy.estimated_ram_bytes, memory.estimated_ram_bytes);
+    assert!(app.images.preview(id, false).is_ok());
+}
+
+#[test]
+fn only_admitted_launch_budgets_and_safe_process_readings_are_valid() {
+    let memory = ImageMemory::at_launch(&fixture_estimate(&request()), None);
+    let mut saved = serde_json::to_value(memory).unwrap();
+    // Leave exactly the 2 GiB required by this fixture after the 2 GiB reserve.
+    saved["ramAtLaunch"]["availableRamBytes"] = (4u64 << 30).into();
+    saved["ramAtLaunch"]["usableRamBytes"] = (2u64 << 30).into();
+    let valid = |value| {
+        serde_json::from_value::<ImageMemory>(value)
+            .unwrap()
+            .valid_for(ImageBackend::Cpu)
+    };
+    assert!(valid(saved.clone()));
+    for peak in [0, 1u64 << 53] {
+        let mut invalid = saved.clone();
+        invalid["peakWorkingSetBytes"] = peak.into();
+        assert!(!valid(invalid));
+    }
+    saved["ramAtLaunch"]["availableRamBytes"] = ((4u64 << 30) - 1).into();
+    saved["ramAtLaunch"]["usableRamBytes"] = ((2u64 << 30) - 1).into();
+    assert!(!valid(saved));
 }
 
 #[test]
@@ -523,6 +622,7 @@ fn gallery_reopens_memory_reports_with_or_without_a_peak() {
         let memory = ImageMemory {
             estimated_ram_bytes: 8 << 30,
             peak_working_set_bytes: peak,
+            ram_at_launch: None,
             vram_estimate: None,
             vram: None,
         };
@@ -875,6 +975,11 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
                     #[cfg(not(windows))]
                     assert!(memory.peak_working_set_bytes.is_none());
                     let snapshot = serde_json::to_value(jobs.status().unwrap()).unwrap();
+                    assert_eq!(snapshot["memory"]["ramAtLaunch"]["family"], "SD 1.x");
+                    assert_eq!(
+                        snapshot["memory"]["ramAtLaunch"]["usableRamBytes"],
+                        8u64 << 30
+                    );
                     assert_eq!(snapshot["memory"], serde_json::to_value(memory).unwrap());
                     assert_eq!(snapshot["sampling"]["completed"], 1);
                     assert_eq!(snapshot["sampling"]["total"], 1);

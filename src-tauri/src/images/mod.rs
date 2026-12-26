@@ -20,7 +20,8 @@ use crate::{
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
     models::{
-        ImagePreflight, ImageRequest, ImageVramEstimate, ModelService, IMAGE_VRAM_RESERVE_GIB,
+        ImagePreflight, ImageRamPlan, ImageRequest, ImageVramEstimate, ModelService,
+        IMAGE_VRAM_RESERVE_GIB,
     },
     processes::{EngineLifecycle, ProcessManager, SpawnedProcess},
     storage::Database,
@@ -53,6 +54,8 @@ struct ImageMemory {
     estimated_ram_bytes: u64,
     peak_working_set_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    ram_at_launch: Option<ImageRamPlan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     vram_estimate: Option<ImageVramEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vram: Option<vram::VramReport>,
@@ -63,12 +66,22 @@ impl ImageMemory {
         Self {
             estimated_ram_bytes: estimate.estimated_ram_bytes,
             peak_working_set_bytes: None,
+            ram_at_launch: Some(estimate.ram),
             vram_estimate: estimate.vram_estimate,
             vram: gpu.map(vram::Adapter::report),
         }
     }
 
     fn valid_for(self, backend: ImageBackend) -> bool {
+        let valid_bytes = |bytes| (1..(1u64 << 53)).contains(&bytes);
+        if !valid_bytes(self.estimated_ram_bytes)
+            || !self.peak_working_set_bytes.is_none_or(valid_bytes)
+            || !self.ram_at_launch.is_none_or(|plan| {
+                plan.valid_at_launch(self.estimated_ram_bytes, self.vram_estimate)
+            })
+        {
+            return false;
+        }
         match backend {
             ImageBackend::Cpu => self.vram.is_none() && self.vram_estimate.is_none(),
             ImageBackend::Vulkan => {

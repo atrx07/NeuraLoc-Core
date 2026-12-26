@@ -112,9 +112,20 @@ export interface ImageVramEstimate {
   reserveBytes: number;
 }
 
+export interface ImageRamPlan {
+  family: "SD 1.x" | "SDXL base";
+  weightBytes: number;
+  activationBytes: number;
+  workspaceBytes: number;
+  reservedRamBytes: number;
+  availableRamBytes: number;
+  usableRamBytes: number;
+}
+
 export interface ImageMemory {
   estimatedRamBytes: number;
   peakWorkingSetBytes: number | null;
+  ramAtLaunch?: ImageRamPlan;
   vramEstimate?: ImageVramEstimate;
   vram?: ImageVram;
 }
@@ -168,18 +179,12 @@ export interface ImagePage {
   pageCount: number;
 }
 
-export interface ImagePreflight {
+export interface ImagePreflight extends ImageRamPlan {
   fit: ModelFitLabel;
   confidence: "low";
   vramEstimate?: ImageVramEstimate;
   smallerSize?: { width: number; height: number; estimatedRamBytes: number };
-  weightBytes: number;
-  activationBytes: number;
-  workspaceBytes: number;
   estimatedRamBytes: number;
-  reservedRamBytes: number;
-  availableRamBytes: number;
-  usableRamBytes: number;
 }
 
 export interface GgufMetadata {

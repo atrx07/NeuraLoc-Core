@@ -111,18 +111,61 @@ fn smaller_size(
     Some(best)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum ImageFamily {
+    #[serde(rename = "SD 1.x")]
+    Sd1,
+    #[serde(rename = "SDXL base")]
+    SdxlBase,
+}
+
+// Capture the admission sample and its breakdown together. Historical estimates
+// must remain interpretable even if the planning coefficients change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImageRamPlan {
+    family: ImageFamily,
+    weight_bytes: u64,
+    activation_bytes: u64,
+    workspace_bytes: u64,
+    reserved_ram_bytes: u64,
+    available_ram_bytes: u64,
+    usable_ram_bytes: u64,
+}
+
+impl ImageRamPlan {
+    pub(crate) fn valid_at_launch(self, estimated: u64, vram: Option<ImageVramEstimate>) -> bool {
+        // Only admitted jobs have launch records. Validate sums against their
+        // stored totals, without rerunning the current estimator on old rows.
+        let usable = self
+            .available_ram_bytes
+            .checked_sub(self.reserved_ram_bytes);
+        let costs = [
+            self.weight_bytes,
+            self.activation_bytes,
+            self.workspace_bytes,
+        ];
+        self.available_ram_bytes < 1 << 53
+            && self.reserved_ram_bytes > 0
+            && usable == Some(self.usable_ram_bytes)
+            && estimated <= self.usable_ram_bytes
+            && costs.iter().all(|bytes| (1..estimated).contains(bytes))
+            && costs.iter().sum::<u64>() == estimated
+            && vram.is_none_or(|gpu| {
+                gpu.stored_total_bytes.checked_add(gpu.fp32_total_bytes)
+                    == Some(estimated + self.activation_bytes + self.workspace_bytes)
+            })
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreflight {
     pub(super) fit: FitLabel,
     confidence: FitConfidence,
-    weight_bytes: u64,
-    activation_bytes: u64,
-    workspace_bytes: u64,
+    #[serde(flatten)]
+    pub(crate) ram: ImageRamPlan,
     pub(crate) estimated_ram_bytes: u64,
-    reserved_ram_bytes: u64,
-    available_ram_bytes: u64,
-    usable_ram_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     smaller_size: Option<SizeEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,9 +281,9 @@ impl ImagePreflight {
             ));
         }
         // Provisional allowances for one image, shared by both planning scenarios.
-        let (bytes_per_pixel, workspace_bytes) = match family {
-            "SD 1.x" => (4096, GIB),
-            "SDXL base" => (6144, 2 * GIB),
+        let (family, bytes_per_pixel, workspace_bytes) = match family {
+            "SD 1.x" => (ImageFamily::Sd1, 4096, GIB),
+            "SDXL base" => (ImageFamily::SdxlBase, 6144, 2 * GIB),
             _ => {
                 return Err(AppError::InvalidImage(
                     "Unsupported checkpoint family.".into(),
@@ -299,13 +342,16 @@ impl ImagePreflight {
         Ok(ImagePreflight {
             fit,
             confidence: FitConfidence::Low,
-            weight_bytes,
-            activation_bytes,
-            workspace_bytes,
+            ram: ImageRamPlan {
+                family,
+                weight_bytes,
+                activation_bytes,
+                workspace_bytes,
+                reserved_ram_bytes,
+                available_ram_bytes: memory.available_bytes,
+                usable_ram_bytes,
+            },
             estimated_ram_bytes,
-            reserved_ram_bytes,
-            available_ram_bytes: memory.available_bytes,
-            usable_ram_bytes,
             smaller_size,
             vram_estimate,
         })
@@ -350,6 +396,7 @@ mod tests {
                 json!({"index":0,"name":"GPU","vram":{"freeBytes":1}}),
             ),
             ("vramEstimate", json!({"storedTotalBytes":1})),
+            ("ramAtLaunch", json!({"availableRamBytes":1})),
             (
                 "smallerSize",
                 json!({"width":256,"height":256,"estimatedRamBytes":1}),
@@ -391,7 +438,7 @@ mod tests {
         assert_eq!(option.estimated_ram_bytes, smaller.estimated_ram_bytes);
         assert_ne!(smaller.fit, FitLabel::NotRecommended);
         // A later reading can still block this size.
-        memory.available_bytes = smaller.estimated_ram_bytes + smaller.reserved_ram_bytes - 1;
+        memory.available_bytes = smaller.estimated_ram_bytes + smaller.ram.reserved_ram_bytes - 1;
         assert_eq!(check(448, &memory).fit, FitLabel::NotRecommended);
         memory.available_bytes += 1;
         assert_eq!(check(512, &memory).smaller_size, Some(option));
@@ -422,7 +469,7 @@ mod tests {
                 .unwrap()
         };
         let report = check(1024);
-        assert_eq!(report.usable_ram_bytes, 0);
+        assert_eq!(report.ram.usable_ram_bytes, 0);
         let minimum = check(256);
         assert_eq!(minimum.fit, FitLabel::NotRecommended);
         assert!(minimum.smaller_size.is_none());
@@ -501,7 +548,7 @@ mod tests {
                 "storedTotalBytes": 4 * GIB, "fp32TotalBytes": 6 * GIB, "reserveBytes": GIB,
             })
         );
-        assert_eq!(gpu.reserved_ram_bytes, 2 * GIB);
+        assert_eq!(gpu.ram.reserved_ram_bytes, 2 * GIB);
     }
 
     #[test]
@@ -562,8 +609,8 @@ mod tests {
         memory.total_bytes = 40 * GIB;
         request.width = 1024;
         let wide = request.estimate(&model, 2 * GIB, &memory).unwrap();
-        assert_eq!(wide.activation_bytes, 2 * report.activation_bytes);
-        assert_eq!(wide.reserved_ram_bytes, 4 * GIB);
+        assert_eq!(wide.ram.activation_bytes, 2 * report.ram.activation_bytes);
+        assert_eq!(wide.ram.reserved_ram_bytes, 4 * GIB);
         model.family = "SDXL base";
         assert!(
             request
