@@ -50,6 +50,7 @@ The CPU and Vulkan image packages come from the same [upstream release](https://
 ## Process policy
 
 - Only the process manager may start native executables.
+- On Windows the hardware probes use the system directory's `nvidia-smi.exe` and `pnputil.exe` with fixed arguments. Each probe has a four-second timeout and a 64 KiB stdout limit. The manager drops stderr, keeps both streams out of history and stops the owned child if a caller abandons a reading.
 - Executables are addressed by canonical path and arguments are passed as arrays.
 - User text is never interpolated into a command shell.
 - Environment variables are allow-listed per adapter.

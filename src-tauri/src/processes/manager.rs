@@ -42,8 +42,8 @@ struct ProcessRecord {
 
 type PrivateReader = Box<dyn FnMut(&[u8]) + Send>;
 
-struct ImageOutput<'a> {
-    directory: &'a Path,
+struct PrivateOutput<'a> {
+    image_directory: Option<&'a Path>,
     consume: PrivateReader,
 }
 
@@ -88,8 +88,8 @@ impl ProcessManager {
             executable,
             args,
             SpawnOptions::default(),
-            Some(ImageOutput {
-                directory,
+            Some(PrivateOutput {
+                image_directory: Some(directory),
                 consume: Box::new(consume),
             }),
         )
@@ -102,7 +102,7 @@ impl ProcessManager {
         executable: &Path,
         args: &[String],
         options: SpawnOptions,
-        image: Option<ImageOutput<'_>>,
+        private: Option<PrivateOutput<'_>>,
     ) -> AppResult<SpawnedProcess> {
         validate_spawn(label, args, &options.environment)?;
         let executable = canonical_executable(executable)?;
@@ -113,8 +113,12 @@ impl ProcessManager {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(output) = &image {
-            command.current_dir(output.directory).stderr(Stdio::null());
+        let image_directory = private.as_ref().and_then(|output| output.image_directory);
+        if private.is_some() {
+            if let Some(directory) = image_directory.or(executable.parent()) {
+                command.current_dir(directory);
+            }
+            command.stderr(Stdio::null());
             #[cfg(windows)]
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         } else {
@@ -132,11 +136,11 @@ impl ProcessManager {
             .spawn()
             .map_err(|error| AppError::Process(format!("could not start {label}: {error}")))?;
         let id = Uuid::new_v4().to_string();
-        let process = SpawnedProcess::new(id.clone(), &child, image.is_some());
+        let process = SpawnedProcess::new(id.clone(), &child, image_directory.is_some());
         let logs = Arc::new(ParkingMutex::new(VecDeque::with_capacity(MAX_LOG_LINES)));
         let mut readers = Vec::new();
         if let Some(mut stdout) = child.stdout.take() {
-            if let Some(ImageOutput { mut consume, .. }) = image {
+            if let Some(PrivateOutput { mut consume, .. }) = private {
                 readers.push(tauri::async_runtime::spawn(async move {
                     let mut buffer = [0u8; 4096];
                     while let Ok(count @ 1..) = stdout.read(&mut buffer).await {
@@ -436,21 +440,115 @@ impl ProcessManager {
     }
 
     pub async fn run_probe(&self, executable: &str, args: &[&str]) -> AppResult<String> {
-        let output = timeout(
+        let path = system_tool(executable)
+            .ok_or_else(|| AppError::Probe("System tool unavailable".into()))?;
+        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        self.private_probe(
+            &path,
+            &args,
+            SpawnOptions::default(),
             Duration::from_secs(4),
-            Command::new(executable).args(args).output(),
         )
         .await
-        .map_err(|_| AppError::Probe(format!("{executable} timed out")))?
-        .map_err(|error| AppError::Probe(format!("{executable} could not start: {error}")))?;
-        if !output.status.success() {
-            return Err(AppError::Probe(format!(
-                "{executable} exited with {}",
-                output.status
-            )));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
+
+    // System telemetry goes only to its caller. Register each short-lived child
+    // for shutdown, bound the output and release its record after it exits.
+    async fn private_probe(
+        &self,
+        path: &Path,
+        args: &[String],
+        options: SpawnOptions,
+        limit: Duration,
+    ) -> AppResult<String> {
+        const MAX_BYTES: usize = 64 * 1024;
+        let buffer = Arc::new(ParkingMutex::new(Vec::new()));
+        let sink = buffer.clone();
+        let process = self
+            .spawn(
+                "Hardware probe",
+                path,
+                args,
+                options,
+                Some(PrivateOutput {
+                    image_directory: None,
+                    consume: Box::new(move |bytes| {
+                        let mut output = sink.lock();
+                        let remaining = MAX_BYTES + 1 - output.len();
+                        output.extend_from_slice(&bytes[..remaining.min(bytes.len())]);
+                    }),
+                }),
+            )
+            .await?;
+        let id = process.id;
+        let manager = self.clone();
+        let (mut send, receive) = oneshot::channel();
+        // A dropped caller (including a finished generation) cancels this
+        // specific probe. Its supervisor still owns the OS handle.
+        tauri::async_runtime::spawn(async move {
+            let wait = async {
+                while let Some(summary) = manager.summary(&id).await {
+                    if summary.state.is_terminal() {
+                        return summary.state == EngineLifecycle::Stopped
+                            && summary.exit_code == Some(0);
+                    }
+                    sleep(Duration::from_millis(15)).await;
+                }
+                false
+            };
+            let success = tokio::select! {
+                _ = send.closed() => false,
+                result = timeout(limit, wait) => result.unwrap_or(false),
+            };
+            if !success {
+                let _ = manager.stop_with_grace(&id, Duration::ZERO).await;
+            }
+            let mut records = manager.processes.lock().await;
+            if records
+                .get(&id)
+                .is_some_and(|record| record.summary.lock().state.is_terminal())
+            {
+                records.remove(&id);
+            }
+            let _ = send.send(success);
+        });
+        if !receive.await.unwrap_or(false) {
+            return Err(AppError::Probe("Hardware probe failed or timed out".into()));
+        }
+        let output = Arc::try_unwrap(buffer)
+            .map_err(|_| AppError::Probe("Incomplete hardware report".into()))?
+            .into_inner();
+        if output.len() > MAX_BYTES {
+            return Err(AppError::Probe(
+                "Hardware report exceeded the size limit".into(),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output).trim().to_owned())
+    }
+}
+
+#[cfg(windows)]
+fn system_tool(executable: &str) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    if !matches!(executable, "nvidia-smi.exe" | "pnputil.exe") {
+        return None;
+    }
+    let mut directory = [0u16; 512];
+    // SAFETY: Windows receives the writable buffer's capacity in UTF-16 units.
+    let count =
+        unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) } as usize;
+    if count == 0 || count >= directory.len() {
+        return None;
+    }
+    let root = std::path::PathBuf::from(std::ffi::OsString::from_wide(&directory[..count]));
+    Some(root.join(executable))
+}
+
+#[cfg(not(windows))]
+fn system_tool(_: &str) -> Option<std::path::PathBuf> {
+    None
 }
 
 fn validate_spawn(
@@ -624,6 +722,7 @@ mod tests {
                 std::process::exit(17)
             }
             Ok("wait") => std::thread::sleep(Duration::from_secs(30)),
+            Ok("large") => println!("{}", "x".repeat(65_537)),
             _ => {}
         }
     }
@@ -644,6 +743,45 @@ mod tests {
             "--nocapture".into(),
             "--test-threads=1".into(),
         ]
+    }
+
+    #[tokio::test]
+    async fn hardware_probes_are_private_bounded_and_released() {
+        assert!(system_tool("..\\nvidia-smi.exe").is_none());
+        assert!(system_tool("cmd.exe").is_none());
+        let manager = ProcessManager::default();
+        let executable = TestExecutable::copy_from_current();
+        let args = fixture_args();
+        let probe =
+            |mode, limit| manager.private_probe(&executable.0, &args, fixture_options(mode), limit);
+        let output = probe("exit", Duration::from_secs(4)).await.unwrap();
+        assert!(output.contains("fixture ready"));
+        assert!(!output.contains("secret"));
+        assert!(probe("large", Duration::from_secs(4)).await.is_err());
+        assert!(probe("crash", Duration::from_secs(4)).await.is_err());
+        assert!(probe("wait", Duration::from_millis(100)).await.is_err());
+        assert!(manager.summaries().await.is_empty());
+        // Dropping an in-flight reading must also reap its process.
+        {
+            let reading = probe("wait", Duration::from_secs(30));
+            tokio::pin!(reading);
+            tokio::select! {
+                _ = &mut reading => panic!("probe exited early"),
+                _ = sleep(Duration::from_millis(100)) => {}
+            }
+            let active = manager.summaries().await;
+            assert_eq!(active.len(), 1);
+            assert!(manager.logs(&active[0].id).await.is_empty());
+        }
+        timeout(Duration::from_secs(3), async {
+            while !manager.summaries().await.is_empty() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        manager.stop_all().await;
+        assert!(probe("exit", Duration::from_secs(4)).await.is_err());
     }
 
     async fn wait_for_terminal(manager: &ProcessManager, id: &str) -> ProcessSummary {
