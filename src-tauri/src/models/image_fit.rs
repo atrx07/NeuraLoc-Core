@@ -9,6 +9,7 @@ use crate::{
 };
 
 const GIB: u64 = 1 << 30;
+pub(crate) const IMAGE_VRAM_RESERVE_GIB: u64 = 1;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,6 +25,15 @@ pub struct ImageRequest {
     pub seed: Option<u32>,
 }
 
+// Two full-placement scenarios, not upper or lower bounds on driver allocations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImageVramEstimate {
+    stored_total_bytes: u64,
+    fp32_total_bytes: u64,
+    reserve_bytes: u64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreflight {
@@ -36,6 +46,8 @@ pub struct ImagePreflight {
     reserved_ram_bytes: u64,
     available_ram_bytes: u64,
     usable_ram_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) vram_estimate: Option<ImageVramEstimate>,
 }
 
 impl ImageRequest {
@@ -119,8 +131,8 @@ impl ImageRequest {
             model.family,
             size,
             model.expanded_bytes,
-            self.width,
-            self.height,
+            (self.width, self.height),
+            self.vulkan_device.is_some(),
             memory,
         )
     }
@@ -131,8 +143,8 @@ impl ImagePreflight {
         family: &str,
         size: u64,
         expanded: u64,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        include_vulkan: bool,
         memory: &MemoryInfo,
     ) -> AppResult<Self> {
         if memory.total_bytes == 0 || memory.available_bytes > memory.total_bytes {
@@ -140,7 +152,7 @@ impl ImagePreflight {
                 "Current RAM is unknown. Retry the memory check.".into(),
             ));
         }
-        // Provisional CPU allowances for one image, not measured engine peaks.
+        // Provisional allowances for one image, shared by both planning scenarios.
         let (bytes_per_pixel, workspace_bytes) = match family {
             "SD 1.x" => (4096, GIB),
             "SDXL base" => (6144, 2 * GIB),
@@ -150,16 +162,30 @@ impl ImagePreflight {
                 ))
             }
         };
-        let activation_bytes = u64::from(width) * u64::from(height) * bytes_per_pixel;
+        let pixels = u64::from(width) * u64::from(height);
+        let activation_bytes = pixels
+            .checked_mul(bytes_per_pixel)
+            .ok_or_else(|| AppError::InvalidImage("Activation estimate overflow.".into()))?;
+        let buffers = activation_bytes
+            .checked_add(workspace_bytes)
+            .ok_or_else(|| AppError::InvalidImage("Workspace estimate overflow.".into()))?;
         let weight_bytes = size
             .checked_add(expanded)
             .ok_or_else(|| AppError::InvalidImage("Weight estimate overflow.".into()))?;
         let estimated_ram_bytes = weight_bytes
-            .checked_add(activation_bytes + workspace_bytes)
+            .checked_add(buffers)
             .filter(|&n| n < (1u64 << 53))
             .ok_or_else(|| {
                 AppError::InvalidImage("Checkpoint exceeds the supported memory range.".into())
             })?;
+        // RAM plans for both copies. Each VRAM scenario includes only one copy
+        // plus the same buffers, so both sums are bounded by the checked RAM total.
+        // Placement and conversion are runtime decisions. Only RAM gates launch.
+        let vram_estimate = include_vulkan.then_some(ImageVramEstimate {
+            stored_total_bytes: size + buffers,
+            fp32_total_bytes: expanded + buffers,
+            reserve_bytes: IMAGE_VRAM_RESERVE_GIB * GIB,
+        });
         let reserved_ram_bytes = cpu_reserve(memory.total_bytes);
         let policy = ResourcePolicy {
             ram_reserve_bytes: reserved_ram_bytes,
@@ -183,6 +209,7 @@ impl ImagePreflight {
             reserved_ram_bytes,
             available_ram_bytes: memory.available_bytes,
             usable_ram_bytes: memory.available_bytes.saturating_sub(reserved_ram_bytes),
+            vram_estimate,
         })
     }
 }
@@ -220,6 +247,11 @@ mod tests {
                 json!({"index":0,"name":"GPU","backend":"cpu"}),
             ),
             ("vulkanDevice", json!({"index":256,"name":"GPU"})),
+            (
+                "vulkanDevice",
+                json!({"index":0,"name":"GPU","vram":{"freeBytes":1}}),
+            ),
+            ("vramEstimate", json!({"storedTotalBytes":1})),
             ("vulkanDevice", json!({"index":0,"name":"GPU\n--model"})),
             ("vulkanDevice", json!({"index":0,"name":"x".repeat(257)})),
             ("vulkanDevice", json!({"index":0,"name":""})),
@@ -230,6 +262,74 @@ mod tests {
                 assert!(request.validate().is_err(), "{field}");
             }
         }
+    }
+
+    #[test]
+    fn vulkan_scenarios_keep_the_ram_gate_and_reserve_separate() {
+        let mut request: ImageRequest = serde_json::from_value(input()).unwrap();
+        let model = Inspection {
+            family: "SD 1.x",
+            tensor_count: 4,
+            expanded_bytes: 4 * GIB,
+        };
+        let memory = MemoryInfo {
+            total_bytes: 16 * GIB,
+            available_bytes: 10 * GIB - 1,
+        };
+        let cpu = request.estimate(&model, 2 * GIB, &memory).unwrap();
+        assert!(serde_json::to_value(&cpu)
+            .unwrap()
+            .get("vramEstimate")
+            .is_none());
+        request.vulkan_device = Some(VulkanDevice {
+            index: 1,
+            name: "Fixture".into(),
+        });
+        let gpu = request.estimate(&model, 2 * GIB, &memory).unwrap();
+        assert_eq!(gpu.fit, FitLabel::NotRecommended);
+        assert_eq!(cpu.fit, gpu.fit);
+        assert_eq!(cpu.estimated_ram_bytes, gpu.estimated_ram_bytes);
+        assert_eq!(
+            serde_json::to_value(&gpu).unwrap()["vramEstimate"],
+            json!({
+                "storedTotalBytes": 4 * GIB, "fp32TotalBytes": 6 * GIB, "reserveBytes": GIB,
+            })
+        );
+        assert_eq!(gpu.reserved_ram_bytes, 2 * GIB);
+    }
+
+    #[test]
+    fn vulkan_scenarios_use_the_requested_area_and_family_without_assuming_weight_order() {
+        let mut request: ImageRequest = serde_json::from_value(input()).unwrap();
+        request.vulkan_device = Some(VulkanDevice {
+            index: 0,
+            name: "Fixture".into(),
+        });
+        let model = Inspection {
+            family: "SDXL base",
+            tensor_count: 5,
+            expanded_bytes: 3 * GIB,
+        };
+        let memory = MemoryInfo {
+            total_bytes: 32 * GIB,
+            available_bytes: 28 * GIB,
+        };
+        let estimate = |r: &ImageRequest| {
+            r.estimate(&model, 4 * GIB, &memory)
+                .unwrap()
+                .vram_estimate
+                .unwrap()
+        };
+        let square = estimate(&request);
+        assert_eq!(square.stored_total_bytes, 7 * GIB + GIB / 2);
+        assert_eq!(square.fp32_total_bytes, 6 * GIB + GIB / 2);
+        request.width = 1024;
+        let wide = estimate(&request);
+        assert_eq!(wide.stored_total_bytes, 9 * GIB);
+        assert_eq!(wide.fp32_total_bytes, 8 * GIB);
+        request.width = u32::MAX;
+        request.height = u32::MAX;
+        assert!(request.estimate(&model, GIB, &memory).is_err());
     }
 
     #[test]

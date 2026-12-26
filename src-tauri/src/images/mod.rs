@@ -19,7 +19,7 @@ use crate::{
     engine_packages::{EnginePackageService, ImageBackend, VulkanDevice},
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
-    models::{ImageRequest, ModelService},
+    models::{ImageRequest, ModelService, IMAGE_VRAM_RESERVE_GIB},
     processes::{EngineLifecycle, ProcessManager, SpawnedProcess},
     storage::Database,
 };
@@ -400,7 +400,7 @@ fn route_arguments(
         "off".into(),
         // The pinned CLI interprets a negative GiB budget as a free VRAM reserve.
         "--max-vram".into(),
-        "-1".into(),
+        format!("-{IMAGE_VRAM_RESERVE_GIB}"),
     ])
 }
 

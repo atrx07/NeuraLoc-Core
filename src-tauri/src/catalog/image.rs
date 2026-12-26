@@ -83,8 +83,8 @@ impl Entry {
             &self.family,
             self.size_bytes,
             self.expanded_bytes,
-            SIDE,
-            SIDE,
+            (SIDE, SIDE),
+            true, // Supply both CPU and Vulkan previews without probing a device.
             memory,
         )
         .ok();
@@ -159,10 +159,17 @@ mod tests {
             report.estimated_ram_bytes,
             2_132_696_762 + 4_264_989_544 + 2 * gib
         );
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["fit"], "not_recommended");
         assert_eq!(
-            serde_json::to_value(report).unwrap()["fit"],
-            "not_recommended"
+            json["vramEstimate"]["storedTotalBytes"],
+            2_132_696_762 + 2 * gib
         );
+        assert_eq!(
+            json["vramEstimate"]["fp32TotalBytes"],
+            4_264_989_544 + 2 * gib
+        );
+        assert_eq!(json["vramEstimate"]["reserveBytes"], gib);
         let unknown = MemoryInfo {
             total_bytes: 0,
             available_bytes: 0,

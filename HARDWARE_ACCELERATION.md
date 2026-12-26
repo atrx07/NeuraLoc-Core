@@ -68,6 +68,14 @@ The Vulkan route passes `--backend vulkanN --auto-fit off --max-vram -1` to the 
 
 On Windows each image job records the launch estimate and the highest available working set reported by the CLI process's [Windows memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters). The working set measures resident pages in that process. It excludes the desktop app and dedicated VRAM and cannot establish total memory demand under paging. Historical readings are for comparison only. Every launch checks available memory again.
 
+### Vulkan planning estimates
+
+For one image, Rust calculates two low-confidence scenarios before launch. Each assumes all weights are on the selected GPU. One uses the checkpoint file size as a proxy for stored weights. The other counts four bytes per tensor element for a possible FP32 representation. Both reuse the provisional activation and workspace allowances above. They describe alternative weight representations, so never add the two estimates together.
+
+For a 512 × 512 SD 1.5 image, the signed entry gives about 3.99 GiB using file size and 5.97 GiB using FP32, including 2 GiB for activations and workspace in each case. The CLI's 1 GiB reserve is separate. Subtract it from free VRAM once when comparing either scenario. The available budget bottoms out at zero.
+
+The driver and runtime can convert weights, offload some work, or allocate additional buffers. Actual use can fall outside both estimates. These estimates provide guidance only. System RAM admission stays unchanged and real-model GPU calibration is pending.
+
 ### GPU-wide memory readings for images
 
 On Windows, the optional [NVIDIA driver query](https://docs.nvidia.com/deploy/nvidia-smi/#fb-memory-usage) reports free and total frame buffer memory. Images pairs a GPU only when its name matches exactly once in both the Vulkan and NVIDIA lists. Vulkan and driver indices can differ. The worker checks the PCI location, name and total on later readings. A changed adapter or invalid reading contributes no sample.
