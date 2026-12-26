@@ -5,6 +5,7 @@ import { ImageJobView } from "./ImageJobView";
 
 const job: ImageJob = {
   id: "test-job", modelId: "test-model", phase: "running", elapsedSeconds: 92,
+  vulkanDevice: null,
   sampling: { completed: 3, total: 8, etaSeconds: 125 },
   seed: 42, path: null, error: null, memory: null,
 };
@@ -14,6 +15,16 @@ function render(changes: Partial<ImageJob> = {}) {
 }
 
 describe("Image job progress", () => {
+  it("shows the selected GPU throughout the job", () => {
+    const vulkanDevice = { index: 1, name: "Test GPU" };
+    expect(render({ vulkanDevice })).toContain("Generating on Vulkan");
+    for (const phase of ["preparing", "running", "completed", "cancelled", "failed"] as const) {
+      const html = render({ phase, vulkanDevice });
+      expect(html).toContain("Vulkan 1 · Test GPU");
+      expect(html).not.toContain("Generating on CPU");
+    }
+  });
+
   it("shows the launch estimate and the observed process peak during and after a job", () => {
     const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30 };
     for (const phase of ["running", "completed", "cancelled", "failed"] as const) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Boxes, CheckCircle2, FilePlus2, LoaderCircle, MemoryStick, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { ImageFitForm } from "./ImageFitForm";
+import { ImageDevicePicker, type ImageTarget } from "./ImageDevicePicker";
 import { ImageJobView } from "./ImageJobView";
 import { imageRunning, useAppStore } from "../../stores/app-store";
 import { bridge } from "../../services/bridge";
@@ -13,6 +14,7 @@ export function ImageLibrary() {
   const job = useAppStore((state) => state.imageJob);
   const preset = useAppStore((state) => state.imagePreset);
   const [models, setModels] = useState<ImageCheckpoint[]>([]);
+  const [target, setTarget] = useState<ImageTarget>({ device: null, ready: true });
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>("loading");
@@ -27,7 +29,9 @@ export function ImageLibrary() {
       if (preset) {
         if (rows.some((row) => row.id === preset.modelId && row.verificationState === "ready")) {
           setExpanded(preset.modelId);
-          setNotice("Gallery settings loaded. Enter a new prompt and check CPU fit.");
+          setNotice(preset.backend === "vulkan"
+            ? "Gallery settings loaded. Select a GPU again to use Vulkan, then enter a prompt and check RAM."
+            : "Gallery settings loaded. Enter a new prompt and check RAM.");
         } else {
           setError(`Cannot reuse these settings. The original checkpoint is unavailable. Import or recheck ${preset.modelName}.`);
         }
@@ -79,6 +83,7 @@ export function ImageLibrary() {
         {busy === "import" ? <LoaderCircle size={16} className="spin" /> : <FilePlus2 size={16} />} Import checkpoint
       </button>
     </div>
+    <ImageDevicePicker target={target} onChange={setTarget} running={imageRunning(job)} />
     {job && <ImageJobView key={job.id} job={job} name={models.find((m) => m.id === job.modelId)?.displayName} />}
     {error && <div className="error-banner" role="alert"><AlertTriangle size={16} /><span>{error}</span>
       <button type="button" title="Refresh library" aria-label="Refresh library" onClick={() => void change("refresh")}><RefreshCw size={15} /></button>
@@ -90,7 +95,7 @@ export function ImageLibrary() {
     {busy === "loading" ? <div className="loading-state"><LoaderCircle size={16} className="spin" /> Reading library...</div>
       : !models.length ? <div className="empty-state">
         <span><Boxes size={26} /></span><h2>No image checkpoints</h2>
-        <p>Local files stay in their original folders. Generation requires the stable-diffusion.cpp CPU runtime.</p>
+        <p>Import a trusted checkpoint to get started. The file stays in its original folder. You can manage CPU and Vulkan runtimes in Model Manager.</p>
       </div> : <>
         <div className="catalog-filters">
           <span>{models.length} indexed / {formatBytes(models.reduce((sum, model) => sum + model.sizeBytes, 0))}</span>
@@ -107,7 +112,7 @@ export function ImageLibrary() {
             <span className={`model-state ${model.verificationState}`}>{labels[model.verificationState]}</span>
             <div className="row-actions">
               <button type="button" className="icon-button" disabled={!!busy || model.verificationState !== "ready"}
-                title="Check CPU fit" aria-label={`Check CPU fit for ${model.displayName}`} aria-expanded={expanded === model.id}
+                title="Check RAM" aria-label={`Check RAM for ${model.displayName}`} aria-expanded={expanded === model.id}
                 onClick={() => setExpanded(expanded === model.id ? null : model.id)}>
                 <MemoryStick size={16} />
               </button>
@@ -119,7 +124,7 @@ export function ImageLibrary() {
               </button>
             </div>
             {model.verificationError && <small role="alert">{model.verificationError}</small>}
-            {expanded === model.id && <ImageFitForm model={model} preset={preset?.modelId === model.id ? preset : null} />}
+            {expanded === model.id && <ImageFitForm model={model} target={target} preset={preset?.modelId === model.id ? preset : null} />}
           </li>)}
         </ul>
         {!matches.length && <div className="empty-state"><h2>No matching checkpoints</h2>

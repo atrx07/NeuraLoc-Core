@@ -38,6 +38,7 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
   const setView = useAppStore((state) => state.setActiveView);
   const panel = useRef<HTMLElement>(null);
   const active = imageRunning(job);
+  const device = job.vulkanDevice;
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
 
@@ -59,8 +60,8 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
   return <section className="image-job" aria-label="Latest image job" ref={panel}>
     <div>
       {active && <LoaderCircle size={16} className="spin" />}
-      <strong role="status">{labels[job.phase]}</strong>
-      <span>{name ?? "CPU"} · {duration(job.elapsedSeconds)} · Seed {job.seed}</span>
+      <strong role="status">{job.phase === "running" && device ? "Generating on Vulkan" : labels[job.phase]}</strong>
+      <span>{name && `${name} · `}{duration(job.elapsedSeconds)} · Seed {job.seed}</span>
       {job.phase === "completed" && <button type="button" className="secondary-button" onClick={() => setView("gallery")}>
         <Images size={15} /> Open Gallery
       </button>}
@@ -69,6 +70,7 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
           <Square size={15} />
         </button>}
     </div>
+    {device && <p>Vulkan {device.index} · {device.name}</p>}
     {job.phase === "running" && job.sampling && <SamplingProgress {...job.sampling} />}
     {job.memory && <p>
       Estimated RAM {formatBytes(job.memory.estimatedRamBytes)}

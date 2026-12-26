@@ -1,9 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge } from "../../services/bridge";
+import { refreshedTarget } from "./ImageDevicePicker";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("image runtimes", () => {
+  it("keeps CPU until the user chooses a GPU, including when detection fails", () => {
+    const cpu = { device: null, ready: true };
+    expect(refreshedTarget(null, [{ index: 0, name: "GPU" }])).toEqual(cpu);
+    expect(refreshedTarget(null, [])).toEqual(cpu);
+  });
+
+  it("requires a new choice after a GPU disappears, changes name or moves to a different index", () => {
+    const device = { index: 2, name: "GPU" };
+    const original = refreshedTarget(device, [{ ...device }]);
+    expect(original).toEqual({ device, ready: true });
+    const refreshed = refreshedTarget(device, [{ index: 0, name: "Other" }, { ...device }]);
+    expect(refreshed).toEqual(original);
+    expect(refreshed).not.toBe(original);
+    expect(refreshedTarget(device, [])).toEqual({ device, ready: false });
+    expect(refreshedTarget(device, [{ ...device, index: 1 }, { ...device, name: "Other" }])).toEqual({ device, ready: false });
+  });
+
   it("keeps CPU and Vulkan packages separate without simulating hardware", async () => {
     vi.stubGlobal("window", {});
     const packages = (await bridge.listEnginePackages()).filter((p) => p.manifest.engineId === "stable-diffusion.cpp");

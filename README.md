@@ -4,7 +4,7 @@ NeuraLoc-Core is a privacy-first Windows desktop application for discovering, ma
 
 Canonical repository: [atrx07/NeuraLoc-Core](https://github.com/atrx07/NeuraLoc-Core)
 
-Current version: `0.1.0`, local chat and experimental CPU text-to-image generation. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
+Current version: `0.1.0`, local chat and experimental CPU and Vulkan text-to-image generation. Hardware/settings functionality, local GGUF indexing, the verified pinned llama.cpp Windows x64 CPU package, owned model launch/stop, bounded crash recovery and opt-in smaller-context recovery, bounded streaming chat, exact model-tokenized rolling context admission, conservative live CPU-route fit estimates, the versioned Prompt Library and compiled prompt inspector, paged conversation history with partial reply recovery, independent branches/retry, and provenance-preserving Markdown export are implemented. A real opt-in Qwen3 4B load/count/stream/cancel/stop test passed on 2026-07-15. Model Manager now includes a signed, offline development catalog and resumable, checksum-verified model downloads. A live Qwen3 0.6B pause, resume and installation test passed on 2026-12-22. Native download UI acceptance and multi-backend recommendations remain ahead. See `STATUS.md` for the exact implementation state and `NEXT_STEPS.md` for the dependency-aware plan.
 
 ## Requirements
 
@@ -103,9 +103,9 @@ Open **Images > Import checkpoint** and select a local single-file SD 1.x or SDX
 
 ### Estimate RAM before generation
 
-In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check CPU fit**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Try a second resolution to compare estimates. Recheck the header explicitly if the file changed.
+In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check RAM**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Try a second resolution to compare estimates. Recheck the header explicitly if the file changed.
 
-The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. The report is a low-confidence snapshot, not a guarantee. Run it again after other apps change memory usage.
+The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. Both routes use the same low-confidence system RAM estimate. This check cannot predict whether an image will fit in GPU memory. Run it again after other apps change memory usage.
 
 ### Verify the image runtime (no model needed)
 
@@ -113,27 +113,29 @@ In **Model Manager > Installed**, find **stable-diffusion.cpp CPU runtime**. Cho
 
 For experimental GPU support, install **stable-diffusion.cpp Vulkan runtime** separately or import the [official Windows x64 Vulkan ZIP](https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1283-9c4cbc6/sd-master-9c4cbc6-bin-win-vulkan-x64.zip). Verification requires the runtime to enumerate a Vulkan device. If that fails, check your graphics driver or use the CPU runtime.
 
+In **Images**, select **Detect Vulkan**. This works before importing a checkpoint. After detection, choose a GPU in **Compute device**. CPU stays selected until you choose a GPU. **Refresh devices** checks the list again. If the index or name changes, select a device again. Switching devices clears the RAM report and keeps your prompt. Reopening Images starts with CPU.
+
 **Verified** here means the runtime probes passed. A checkpoint still needs to fit and run successfully on the selected hardware.
 
-### First CPU image (experimental)
+### First image on CPU or Vulkan (experimental)
 
-1. Stop any loaded Chat model. Install the image runtime above and import a trusted single-file SD 1.x checkpoint in **Images**.
+1. Stop any loaded Chat model. Install the runtime for your chosen device and import a trusted single-file SD 1.x checkpoint in **Images**. Leave **CPU** selected or detect and select your Vulkan GPU.
 2. Open its memory icon. Try `A red ceramic cup on a white table`, 512 x 512, 8 steps, CFG 7 and seed 42.
-3. Select **Check CPU fit**. If RAM is sufficient, select **Generate image**. The app checks the package, file and RAM again. An unavailable or over-budget reading blocks launch.
-4. Switch to Hardware and back. The job shows its stage and elapsed time. As the CPU runtime reports sampling steps, the bar shows the completed count and an estimate of sampling time left when available. PNG processing and saving follow the last step.
+3. Select **Check RAM**. If RAM is sufficient, select **Generate image**. The app checks the package, selected device, file and RAM again. An unavailable or over-budget reading blocks launch.
+4. Switch to Hardware and back. The job shows its stage and elapsed time. As the runtime reports sampling steps, the bar shows the completed count and an estimate of sampling time left when available. PNG processing and saving follow the last step.
 5. Wait for **Image saved** and check the preview and saved path. Run again and use **Stop generation** before saving to check cancellation.
 
-After launch, compare **Estimated RAM** with **Peak working set** in Image Studio or Gallery. The first value comes from the launch check. The second is the highest resident memory Windows reported for the image process. If the reading is unavailable, generation can still finish. Older images may have neither value.
+After launch, compare **Estimated RAM** with **Peak working set** in Image Studio or Gallery. The first value comes from the launch check. The second is the highest resident memory Windows reported for the image process. It excludes dedicated GPU memory. If the reading is unavailable, generation can still finish. Older images may have neither value.
 
-The CPU runtime generates one image at a time. The fixture and simulated UI flows passed. A real SD checkpoint run is still pending. See [Development](DEVELOPMENT.md) for the opt-in local test.
+The app runs one image job at a time. The CPU and Vulkan packages passed their model-free checks. Real SD checkpoint runs are still pending on both routes. See [Development](DEVELOPMENT.md) for the opt-in local test.
 
 ### Browse saved images
 
-Open **Gallery** from the sidebar or a completed image job. The newest images appear first, 12 per page. Select a thumbnail to inspect the PNG, checkpoint, seed, dimensions, steps, CFG scale, sampler, runtime and saved path. Use the left and right arrow keys to move within the page and Esc to close.
+Open **Gallery** from the sidebar or a completed image job. The newest images appear first, 12 per page. Select a thumbnail to inspect the PNG, checkpoint, seed, dimensions, steps, CFG scale, sampler, runtime, selected Vulkan device if applicable, and saved path. Use the left and right arrow keys to move within the page and Esc to close.
 
 - **Save PNG** downloads the full-resolution image shown in the viewer. The app strips embedded text and metadata. The link becomes available once the full preview loads.
-- **Settings JSON** downloads the checkpoint name, runtime, backend, sampler, dimensions, steps, guidance scale and seed. Both exports share a filename based on dimensions and seed. The JSON omits prompts, file paths, local IDs and memory readings. Settings can still be exported when the original PNG is missing.
-- **Reuse settings** opens the original indexed checkpoint in Image Studio. Enter a new prompt and check CPU fit before generating. Gallery keeps the settings and leaves both prompt fields blank.
+- **Settings JSON** downloads the checkpoint name, runtime, backend, sampler, dimensions, steps, guidance scale and seed. Both exports share a filename based on dimensions and seed. The JSON omits prompts, file paths, local IDs, device names, device indices and memory readings. Settings can still be exported when the original PNG is missing.
+- **Reuse settings** opens the original indexed checkpoint in Image Studio. Select a GPU again if you want Vulkan. Enter a new prompt and select **Check RAM** before generating. Gallery leaves both prompt fields blank.
 
 Files stay under `outputs/images` in app data. The Gallery index survives restarts. If a PNG is missing or unreadable, its record stays visible. Restore the original file at the displayed path and select **Refresh Gallery**. Gallery only lists images saved by the desktop app.
 

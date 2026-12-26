@@ -399,6 +399,12 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .empty-state h2 { font-size: 18px; }
 .empty-state p { margin: 7px 0 17px; font-size: 12px; }
 .image-library .section-toolbar { flex-wrap: wrap; }
+.image-device { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; padding: 14px 22px; border-bottom: 1px solid var(--border-soft); font-size: 12px; }
+.image-device label { font-weight: 600; }
+.image-device select { flex: 1 1 220px; min-width: 0; max-width: 420px; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--input); color: var(--text); text-overflow: ellipsis; }
+.image-device p { width: 100%; overflow-wrap: anywhere; font-size: 11px; }
+.image-device [role="alert"] { color: var(--danger); }
+.image-device p button { border: 0; background: none; color: var(--accent-strong); padding: 0; text-decoration: underline; cursor: pointer; }
 .image-library .error-banner span, .image-library .notice-banner span { overflow-wrap: anywhere; }
 .checkpoint-list { list-style: none; margin: 0; padding: 0; }
 .checkpoint-list li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 155px 92px 114px; gap: 12px; padding: 15px 22px; border-bottom: 1px solid var(--border-soft); }
@@ -452,7 +458,7 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .gallery-info { overflow: auto; padding: 18px; border-left: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
 .gallery-info h3 { margin-top: 6px; }
 .gallery-info dl { display: grid; gap: 14px 10px; grid-template-columns: 1fr 1fr; margin: 15px 0; padding: 15px 0; border-block: 1px solid var(--border); }
-.gallery-info dl div:last-child { grid-column: 1 / -1; }
+.gallery-info dl div:last-child, .gallery-info .gallery-device { grid-column: 1 / -1; }
 .gallery-info dt, .gallery-path span { color: var(--muted); font-size: 11px; }
 .gallery-info dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; }
 .gallery-path p { font: 11px/1.5 Consolas, monospace; margin-top: 5px; color: var(--text); }
@@ -473,7 +479,7 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .checkpoint-list [aria-expanded="true"] { color: var(--accent-strong); background: var(--accent-soft); }
 .image-fit { grid-column: 1 / -1; min-width: 0; font-size: 11px; }
 .image-fit fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-.image-fit legend { padding: 0; font-size: 12px; font-weight: 600; }
+.image-fit legend { max-width: 100%; overflow-wrap: anywhere; padding: 0; font-size: 12px; font-weight: 600; }
 .image-prompts, .image-parameters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .image-parameters { grid-template-columns: repeat(4, minmax(78px, 1fr)) minmax(122px, 1.3fr) auto; align-items: end; }
 .image-fit label { display: grid; gap: 5px; min-width: 0; color: var(--muted); }

@@ -86,11 +86,12 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
           <div><dt>Steps</dt><dd>{p.steps}</dd></div>
           <div><dt>CFG scale</dt><dd>{p.cfgScale}</dd></div>
           <div><dt>Sampler</dt><dd>{p.sampler}</dd></div>
-          <div><dt>Backend</dt><dd>{p.backend.toUpperCase()}</dd></div>
+          <div><dt>Backend</dt><dd>{p.backend === "vulkan" ? "Vulkan" : "CPU"}</dd></div>
           {p.memory && <>
             <div><dt>Estimated RAM</dt><dd>{formatBytes(p.memory.estimatedRamBytes)}</dd></div>
             <div><dt>Peak working set</dt><dd>{formatBytes(p.memory.peakWorkingSetBytes)}</dd></div>
           </>}
+          {p.vulkanDevice && <div className="gallery-device"><dt>Device</dt><dd>Vulkan {p.vulkanDevice.index} · {p.vulkanDevice.name}</dd></div>}
           <div><dt>Runtime</dt><dd>{p.packageId}</dd></div>
         </dl>
       </> : <p>The saved settings could not be verified.</p>}
@@ -99,7 +100,7 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
         <button type="button" className="secondary-button" onClick={() => reuse(p)}>
           <SlidersHorizontal size={15} /> Reuse settings
         </button>
-        <p>Enter a new prompt in Image Studio. Prompts are never saved in Gallery.</p>
+        <p>Enter a new prompt in Image Studio. {p.vulkanDevice && "Choose your GPU again to use Vulkan. "}Prompts are never saved in Gallery.</p>
       </div>}
     </section>
   </dialog>;

@@ -102,6 +102,7 @@ export interface ImageMemory {
 export interface ImageJob {
   id: string;
   modelId: string;
+  vulkanDevice: VulkanDevice | null;
   phase: "preparing" | "running" | "cancelling" | "saving" | "completed" | "cancelled" | "failed";
   elapsedSeconds: number;
   sampling: { completed: number; total: number; etaSeconds: number | null } | null;
@@ -113,6 +114,7 @@ export interface ImageJob {
 
 export interface ImageRequest {
   modelId: string;
+  vulkanDevice: VulkanDevice | null;
   prompt: string;
   negativePrompt: string;
   width: number;
@@ -122,12 +124,13 @@ export interface ImageRequest {
   seed: number | null;
 }
 
-export interface ImageParameters extends Omit<ImageRequest, "prompt" | "negativePrompt" | "seed"> {
+export interface ImageParameters extends Omit<ImageRequest, "prompt" | "negativePrompt" | "seed" | "vulkanDevice"> {
+  vulkanDevice?: VulkanDevice;
   memory?: ImageMemory;
   modelName: string;
   packageId: string;
   sampler: string;
-  backend: string;
+  backend: "cpu" | "vulkan";
   seed: number;
 }
 

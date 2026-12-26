@@ -12,11 +12,12 @@ afterEach(() => {
 describe("Gallery", () => {
   it("exports only portable settings and preserves zero, precision and Unicode", () => {
     const settings = {
-      modelName: "水彩 #1 & 2", packageId: "sd-cpu", sampler: "euler", backend: "cpu",
+      modelName: "水彩 #1 & 2", packageId: "sd-vulkan", sampler: "euler", backend: "vulkan" as const,
       width: 512, height: 768, steps: 9, cfgScale: 6.5, seed: 0,
     };
     const record = {
       ...settings, modelId: "private-local-id", path: "C:/private/file.png",
+      vulkanDevice: { index: 0, name: "Private GPU" },
       memory: { estimatedRamBytes: 1, peakWorkingSetBytes: null },
       prompt: "private prompt", negativePrompt: "private negative prompt", extra: "future field",
     };
@@ -56,15 +57,16 @@ describe("Gallery", () => {
     ]);
   });
 
-  it("reuses the model and zero seed once without carrying over a previous memory report", () => {
+  it("reuses the model and zero seed once without carrying over memory or device details", () => {
     const preset: ImageParameters = {
       modelId: "original", modelName: "SD 1.5", width: 512, height: 768, steps: 8,
-      seed: 0, cfgScale: 6.5, packageId: "test", sampler: "euler", backend: "cpu",
+      seed: 0, cfgScale: 6.5, packageId: "test", sampler: "euler", backend: "vulkan",
     };
     const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30 };
-    useAppStore.getState().reuseImageSettings({ ...preset, memory });
+    useAppStore.getState().reuseImageSettings({ ...preset, memory, vulkanDevice: { index: 1, name: "GPU" } });
     expect(useAppStore.getState()).toMatchObject({ activeView: "images", imagePreset: preset, imageJob: null });
     expect(useAppStore.getState().imagePreset).not.toHaveProperty("memory");
+    expect(useAppStore.getState().imagePreset).not.toHaveProperty("vulkanDevice");
     useAppStore.getState().setActiveView("gallery");
     useAppStore.getState().setActiveView("images");
     expect(useAppStore.getState().imagePreset).toBeNull();
