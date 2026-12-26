@@ -1,12 +1,28 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::{Progress, Transfer};
-use crate::{errors::AppResult, storage::Database};
+use crate::{
+    errors::{AppError, AppResult},
+    storage::Database,
+};
 
 pub(super) struct Repository(pub Arc<Database>);
+
+#[derive(PartialEq)]
+pub(super) struct Saved {
+    pub etag: Option<String>,
+    state: String,
+    updated_at: String,
+}
+
+impl Saved {
+    pub fn inactive(&self) -> bool {
+        matches!(self.state.as_str(), "paused" | "failed")
+    }
+}
 
 impl Repository {
     pub fn recover(&self) -> AppResult<()> {
@@ -30,18 +46,21 @@ impl Repository {
                 received_bytes: row.get(2)?,
                 state: row.get(3)?,
                 error: row.get(4)?,
+                can_discard: false,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn previous(&self, job: &Transfer) -> AppResult<Option<Option<String>>> {
+    pub fn previous(&self, job: &Transfer) -> AppResult<Option<Saved>> {
+        Self::matching(&self.0.connection(), job)
+    }
+
+    fn matching(db: &Connection, job: &Transfer) -> AppResult<Option<Saved>> {
         let entry = &job.entry;
-        Ok(self
-            .0
-            .connection()
+        Ok(db
             .query_row(
-                "SELECT etag FROM downloads WHERE id='model:' || ?1 AND catalog_entry_id=?1
+                "SELECT etag,state,updated_at FROM downloads WHERE id='model:' || ?1 AND catalog_entry_id=?1
               AND expected_sha256=?2 AND partial_path=?3 AND total_bytes=?4
               AND destination=?5 AND url=?6 AND state <> 'completed'",
                 params![
@@ -52,9 +71,32 @@ impl Repository {
                     job.destination.to_string_lossy(),
                     entry.url,
                 ],
-                |row| row.get(0),
+                |row| Ok(Saved { etag: row.get(0)?, state: row.get(1)?, updated_at: row.get(2)? }),
             )
             .optional()?)
+    }
+
+    pub fn discard(
+        &self,
+        job: &Transfer,
+        expected: &Saved,
+        remove_partial: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
+        let mut db = self.0.connection();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !expected.inactive() || Self::matching(&tx, job)?.as_ref() != Some(expected) {
+            return Err(AppError::Conflict(
+                "Download changed. Check Downloads again.".into(),
+            ));
+        }
+        tx.execute(
+            "DELETE FROM downloads WHERE id='model:' || ?1",
+            [&job.entry.id],
+        )?;
+        // If the file is locked or changed, roll back the row deletion as well.
+        remove_partial()?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn save(&self, job: &Transfer) -> AppResult<()> {

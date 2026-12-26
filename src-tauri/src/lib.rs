@@ -76,6 +76,7 @@ pub fn run() {
             commands::model_commands::list_model_downloads,
             commands::model_commands::start_model_download,
             commands::model_commands::pause_model_download,
+            commands::model_commands::discard_model_download,
             commands::model_commands::list_model_fit_estimates,
             commands::model_commands::import_model,
             commands::model_commands::scan_model_folder,

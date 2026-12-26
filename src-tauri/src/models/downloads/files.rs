@@ -101,7 +101,7 @@ pub(super) fn exists(path: &Path) -> AppResult<bool> {
     }
 }
 
-pub(super) fn partial_metadata(path: &Path) -> AppResult<Option<fs::Metadata>> {
+pub(super) fn open_partial(path: &Path, for_discard: bool) -> AppResult<Option<File>> {
     if !exists(path)? {
         return Ok(None);
     }
@@ -110,14 +110,70 @@ pub(super) fn partial_metadata(path: &Path) -> AppResult<Option<fs::Metadata>> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        if for_discard {
+            options
+                .share_mode(0)
+                .access_mode(DELETE | FILE_READ_ATTRIBUTES);
+        }
     }
+    #[cfg(not(windows))]
+    let _ = for_discard;
     let file = options.open(path)?;
     let meta = file.metadata()?;
     reject_reparse_point(&meta)?;
     crate::storage::require_single_link(&file)?;
-    Ok(Some(meta))
+    Ok(Some(file))
+}
+
+pub(super) fn discard_partial(path: &Path, partial: Option<File>) -> AppResult<()> {
+    let Some(file) = partial else {
+        return if exists(path)? {
+            Err(AppError::Conflict("A new partial file appeared.".into()))
+        } else {
+            Ok(())
+        };
+    };
+    crate::storage::require_single_link(&file)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+        };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: the exclusive handle stays open through the call. Mark that
+        // exact file for deletion on close, without resolving its path again.
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let current = fs::symlink_metadata(path)?;
+        let opened = file.metadata()?;
+        if !current.is_file() || (current.dev(), current.ino()) != (opened.dev(), opened.ino()) {
+            return Err(AppError::Conflict("Partial file changed.".into()));
+        }
+        fs::remove_file(path)?;
+    }
+    #[cfg(not(any(windows, unix)))]
+    return Err(AppError::Operation(
+        "Discard is unsupported on this platform.".into(),
+    ));
+    Ok(())
 }
 
 pub(super) fn writer(path: &Path, new: bool) -> AppResult<File> {

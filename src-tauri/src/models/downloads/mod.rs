@@ -31,6 +31,7 @@ pub struct Progress {
     pub received_bytes: u64,
     pub state: String,
     pub error: Option<String>,
+    pub can_discard: bool,
 }
 
 #[derive(Clone)]
@@ -55,6 +56,7 @@ impl Transfer {
                 received_bytes: 0,
                 state: "queued".into(),
                 error: None,
+                can_discard: false,
             },
             entry,
         })
@@ -101,10 +103,58 @@ impl Downloads {
 
     fn refresh_partial(&self, row: &mut Progress, entry: Asset) -> AppResult<()> {
         let job = Transfer::new(&self.root, entry)?;
-        if self.repository.previous(&job)?.is_some() && !files::exists(&job.destination)? {
-            row.received_bytes = files::partial_metadata(&job.partial)?.map_or(0, |m| m.len());
+        if self
+            .repository
+            .previous(&job)?
+            .is_some_and(|p| p.inactive())
+            && !files::exists(&job.destination)?
+        {
+            row.received_bytes = files::open_partial(&job.partial, false)?
+                .map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?;
+            row.can_discard = true;
         }
         Ok(())
+    }
+
+    pub async fn discard<F: std::future::Future<Output = bool>>(
+        &self,
+        id: &str,
+        confirm: impl FnOnce(String, u64) -> F,
+    ) -> AppResult<bool> {
+        let job = Transfer::new(&self.root, catalog::asset(id)?)?;
+        let inactive = || {
+            let guard = self.active.lock();
+            if guard.is_some() || files::exists(&job.destination)? {
+                return Err(AppError::Conflict(
+                    "Only unfinished, inactive downloads can be discarded.".into(),
+                ));
+            }
+            Ok(guard)
+        };
+        let (saved, partial) = {
+            let _guard = inactive()?;
+            let saved = self
+                .repository
+                .previous(&job)?
+                .filter(|prior| prior.inactive())
+                .ok_or_else(|| {
+                    AppError::Conflict("No matching paused or failed download.".into())
+                })?;
+            (saved, files::open_partial(&job.partial, true)?)
+        };
+        // Keep the file handle, but no mutex or database transaction, across
+        // the native prompt. Recheck the transfer before committing.
+        let bytes = partial
+            .as_ref()
+            .map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?;
+        if !confirm(job.entry.file_name.clone(), bytes).await {
+            return Ok(false);
+        }
+        let _guard = inactive()?;
+        self.repository.discard(&job, &saved, || {
+            files::discard_partial(&job.partial, partial)
+        })?;
+        Ok(true)
     }
 
     pub fn pause(&self, id: Option<&str>) -> bool {
@@ -152,6 +202,9 @@ impl Downloads {
     fn save(&self, job: &mut Transfer, state: &str, notify: &impl Fn(&Progress)) -> AppResult<()> {
         job.progress.state = state.to_owned();
         self.repository.save(job)?;
+        if matches!(state, "paused" | "failed") {
+            let _ = self.refresh_partial(&mut job.progress, job.entry.clone());
+        }
         notify(&job.progress);
         Ok(())
     }
@@ -168,15 +221,14 @@ impl Downloads {
         let existing = files::exists(&job.destination)?;
         let partial = files::exists(&job.partial)?;
         if partial {
-            let tag = self.repository.previous(&job)?.ok_or_else(|| {
+            let saved = self.repository.previous(&job)?.ok_or_else(|| {
                 AppError::Conflict("An unmanaged partial file already exists.".into())
             })?;
             if restart && !existing {
-                files::writer(&job.partial, false)?;
-                std::fs::remove_file(&job.partial)?;
+                files::discard_partial(&job.partial, files::open_partial(&job.partial, true)?)?;
             } else {
                 job.progress.received_bytes = job.partial.metadata()?.len();
-                job.etag = tag.filter(|tag| http::strong(tag));
+                job.etag = saved.etag.filter(|tag| http::strong(tag));
             }
         }
         self.save(&mut job, "queued", notify)?;

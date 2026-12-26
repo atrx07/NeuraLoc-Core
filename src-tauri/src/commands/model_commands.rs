@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::models::downloads::Progress;
 use tauri::{AppHandle, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_fs::FsExt;
 
 use crate::{
@@ -21,6 +22,45 @@ pub fn list_model_downloads(state: State<'_, AppState>) -> Result<Vec<Progress>,
 #[tauri::command]
 pub fn pause_model_download(state: State<'_, AppState>, catalog_id: String) -> bool {
     state.downloads.pause(Some(&catalog_id))
+}
+
+#[tauri::command]
+pub async fn discard_model_download(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    catalog_id: String,
+) -> Result<bool, IpcError> {
+    state
+        .downloads
+        .discard(&catalog_id, |name, bytes| async move {
+            let message = if bytes == 0 {
+                format!("Remove {name} from Downloads? There is no saved data to resume.")
+            } else {
+                let size = if bytes >= 1_000_000 {
+                    format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+                } else {
+                    format!("{bytes} bytes")
+                };
+                format!("Discard {name}? This deletes {size} of partial data. A future download will start from zero.")
+            };
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            window
+                .dialog()
+                .message(message)
+                .parent(&window)
+                .title("Discard download")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Discard".into(),
+                    "Keep download".into(),
+                ))
+                .show(move |confirmed| {
+                    let _ = tx.send(confirmed);
+                });
+            rx.await.unwrap_or(false)
+        })
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]

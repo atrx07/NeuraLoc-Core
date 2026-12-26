@@ -36,7 +36,7 @@ async fn resumes_and_indexes_live_qwen() {
             .repository
             .previous(&job)
             .unwrap()
-            .flatten()
+            .and_then(|previous| previous.etag)
             .is_some());
         assert!(!job.destination.exists() && models.list().unwrap().is_empty());
         eprintln!(
@@ -198,6 +198,122 @@ fn recovery_leaves_completed_and_mismatched_records_alone() {
     let rows = service.list().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.received_bytes == 123));
+    assert!(rows.iter().all(|row| !row.can_discard));
+}
+
+fn interrupted(dir: &Fixture, service: &Downloads, id: &str, state: &str) -> Transfer {
+    let mut job = Transfer::new(&dir.0, catalog::asset(id).unwrap()).unwrap();
+    job.progress.state = state.into();
+    job.progress.received_bytes = 1;
+    fs::write(&job.partial, b"synthetic").unwrap();
+    service.repository.save(&job).unwrap();
+    job
+}
+
+#[tokio::test]
+async fn discarding_an_inactive_transfer_is_confirmed_local_and_scoped() {
+    let dir = Fixture::new();
+    let (service, _) = dir.open();
+    let chat = interrupted(&dir, &service, ID, "paused");
+    let image = interrupted(&dir, &service, catalog::image::ID, "failed");
+    assert!(service.list().unwrap().iter().all(|p| p.can_discard));
+    let cancel = service
+        .discard(ID, |name, size| {
+            assert_eq!(name, chat.entry.file_name);
+            assert_eq!(size, 9);
+            async { false }
+        })
+        .await
+        .unwrap();
+    assert!(!cancel);
+    assert_eq!(fs::read(&chat.partial).unwrap(), b"synthetic");
+    assert_eq!(service.list().unwrap().len(), 2);
+
+    assert!(service.discard(ID, |_, _| async { true }).await.unwrap());
+    assert!(!chat.partial.exists());
+    assert_eq!(fs::read(&image.partial).unwrap(), b"synthetic");
+    drop(service);
+    let (service, models) = dir.open();
+    let rows = service.list().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].catalog_id, catalog::image::ID);
+    assert!(service
+        .discard(catalog::image::ID, |_, _| async { true })
+        .await
+        .unwrap());
+    assert!(!image.partial.exists());
+    assert!(service.list().unwrap().is_empty());
+    assert!(models.list().unwrap().is_empty() && models.list_images().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn discard_refuses_active_unmanaged_linked_and_published_files_before_prompting() {
+    let unexpected = |_, _| async { panic!("must not ask to delete an ineligible file") };
+    let dir = Fixture::new();
+    let (service, _) = dir.open();
+    assert!(service.discard("../file", unexpected).await.is_err());
+    let mut job = interrupted(&dir, &service, ID, "downloading");
+    assert!(service.discard(ID, unexpected).await.is_err());
+    for state in ["queued", "verifying", "completed"] {
+        job.progress.state = state.into();
+        service.repository.save(&job).unwrap();
+        assert!(service.discard(ID, unexpected).await.is_err());
+    }
+    job.progress.state = "paused".into();
+    let mut changed = job.clone();
+    changed.partial = dir.0.join("other.partial");
+    fs::write(&changed.partial, b"unrelated").unwrap();
+    service.repository.save(&changed).unwrap();
+    assert!(service.discard(ID, unexpected).await.is_err());
+    service.repository.save(&job).unwrap();
+    *service.active.lock() = Some(Active {
+        id: ID.into(),
+        pause: None,
+    });
+    assert!(service.discard(ID, unexpected).await.is_err());
+    *service.active.lock() = None;
+    let alias = dir.0.join("linked");
+    fs::hard_link(&job.partial, &alias).unwrap();
+    assert!(!service.list().unwrap()[0].can_discard);
+    assert!(service.discard(ID, unexpected).await.is_err());
+    fs::remove_file(&alias).unwrap();
+    fs::write(&job.destination, b"installed").unwrap();
+    assert!(!service.list().unwrap()[0].can_discard);
+    assert!(service.discard(ID, unexpected).await.is_err());
+    assert_eq!(fs::read(&changed.partial).unwrap(), b"unrelated");
+    assert_eq!(fs::read(&job.partial).unwrap(), b"synthetic");
+    assert_eq!(fs::read(&job.destination).unwrap(), b"installed");
+}
+
+#[tokio::test]
+async fn discard_rechecks_the_row_and_rolls_back_if_a_file_appears_during_confirmation() {
+    let dir = Fixture::new();
+    let (service, _) = dir.open();
+    let mut job = interrupted(&dir, &service, ID, "paused");
+    let result = service
+        .discard(ID, |_, _| {
+            job.progress.state = "failed".into();
+            service.repository.save(&job).unwrap();
+            async { true }
+        })
+        .await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+    assert_eq!(service.list().unwrap()[0].state, "failed");
+    assert_eq!(fs::read(&job.partial).unwrap(), b"synthetic");
+    fs::remove_file(&job.partial).unwrap();
+    let result = service
+        .discard(ID, |_, bytes| {
+            assert_eq!(bytes, 0);
+            fs::write(&job.partial, b"new transfer").unwrap();
+            async { true }
+        })
+        .await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+    assert_eq!(service.list().unwrap()[0].received_bytes, 12);
+    assert_eq!(fs::read(&job.partial).unwrap(), b"new transfer");
+    fs::remove_file(&job.partial).unwrap();
+    assert!(service.discard(ID, |_, _| async { true }).await.unwrap());
+    assert!(service.list().unwrap().is_empty());
 }
 
 #[test]
