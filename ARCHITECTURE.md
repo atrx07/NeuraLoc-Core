@@ -378,7 +378,7 @@ Streaming events include a job ID and monotonically increasing sequence. The UI 
 
 ## Image runtime verification
 
-The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. The CLI must declare the required flags, including `--prompt-file` and `--negative-prompt-file`, and list a CPU device. The Vulkan package must also report at least one Vulkan device with a unique index. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
+The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. The CLI must declare the required flags, including `--prompt-file` and `--negative-prompt-file`. The CPU package must report a CPU device. The Vulkan package must report at least one Vulkan device and the reported indices must be unique. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
 
 ## Image request preflight
 

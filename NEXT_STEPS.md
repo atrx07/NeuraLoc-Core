@@ -209,15 +209,15 @@ Dependencies: step 1 import pipeline, step 3 metadata validation, the verified d
 
 Implemented: a separate Images library for local SD 1.x and SDXL base safetensors candidates, bounded header inspection, persistent records, search, recheck and metadata-only removal. Fixture tests do not require inference or a GPU.
 
-Windows CPU runtime milestone: stable-diffusion.cpp `9c4cbc6` install, import, verification, capability probes and uninstall are implemented. The opt-in real ZIP test passed without model weights.
+The pinned Windows x64 stable-diffusion.cpp `9c4cbc6` CPU and Vulkan packages support install, import, verification, capability probes and uninstall. Both real ZIP tests passed without model weights. The desktop device picker detected Intel Graphics and an RTX 5070 Laptop GPU. CPU is the default.
 
-Implemented: bounded single-image preflight in Images. Rust checks request limits, revalidates the indexed file and reports a low-confidence CPU RAM estimate using a fresh sample and system reserve. No engine is launched.
+For both runtimes, Rust checks request limits, revalidates the indexed file and estimates system RAM using a fresh sample and system reserve. Preflight launches no engine. GPU memory estimates remain open.
 
-Implemented: single-job CPU generation, fresh package/checkpoint and RAM checks, stage, elapsed time, reported sampling steps and optional sampling time estimate, cancellation, validated PNG publishing and persistent preview by job ID. Real-model acceptance remains pending.
+Single-image generation supports CPU or an explicitly selected Vulkan device. Each launch checks the package, device, checkpoint and RAM. A changed GPU index or name stops the job before checkpoint access. Jobs support progress, cancellation, validated PNG publishing and preview by ID.
 
-Gallery browses saved images across restarts, shows per-file errors and bounded thumbnails, downloads full-resolution PNGs and exports settings as JSON. Reuse requires a fresh prompt and memory check. Native Windows checks with fixtures covered crash cleanup and both downloads on 2026-12-26. Image Studio and Gallery show the launch estimate and the Windows peak working set when available. The opt-in SD 1.x smoke test in `DEVELOPMENT.md` checks the saved readings, cancellation and reopening.
+Gallery browses saved images across restarts, shows per-file errors and bounded thumbnails, downloads full-resolution PNGs and exports settings as JSON. Reuse requires a fresh prompt and memory check. Native Windows checks with fixtures covered crash cleanup and both downloads on 2026-12-26. Image Studio and Gallery show the launch estimate and the Windows peak working set when available. The opt-in SD 1.x smoke tests in `DEVELOPMENT.md` check the saved readings, cancellation and reopening.
 
-Run the smoke test when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Check real CLI step reporting with the opt-in test. SDXL validation and accelerated routes remain pending.
+Run the CPU and Vulkan tests separately when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Confirm real CLI step reporting and GPU memory behavior. SDXL validation and CUDA support remain pending.
 
 Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
 
