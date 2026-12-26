@@ -87,7 +87,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::pr
 
 The Vulkan tests check indexed devices, package locking, altered files, edited inventory, uninstall and child cleanup. A CPU-only result fails Vulkan verification. The second command exercises the CLI options with `--list-devices` on each detected index and simulates a device change before model access.
 
-With a uniquely named NVIDIA Vulkan device and `nvidia-smi.exe` in the Windows system directory, the following opt-in check uses the same Vulkan ZIP. It compares the device reading with Hardware, samples GPU-wide free memory during a short test process, saves a fixture PNG and reopens its Gallery report. It uses no checkpoint and measures no model allocations.
+With a uniquely named NVIDIA Vulkan device and `nvidia-smi.exe` in the Windows system directory, the following opt-in check uses the same Vulkan ZIP. It compares the device reading with Hardware, verifies the synthetic Vulkan estimate in job status, samples GPU-wide free memory during a short test process, saves a fixture PNG and reopens its Gallery report. It uses no checkpoint and measures no model allocations.
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::samples_nvidia_memory -- --ignored --nocapture
@@ -110,7 +110,7 @@ $env:NEURALOC_TEST_VULKAN_INDEX="0"
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1_vulkan -- --ignored --exact --nocapture
 ```
 
-The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. The test removes its temporary output and checks that no owned child is left running.
+The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. For Vulkan, it also compares the preflight and launch estimates. The test removes its temporary output and checks that no owned child is left running.
 
 ### Gallery desktop checks
 

@@ -313,7 +313,7 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `get_image_catalog` | none | independently signed SD 1.5 entry, preview side length and optional RAM estimate |
 | `list_image_checkpoints` | none | image checkpoint summaries with optional verified SHA-256 |
 | `list_image_vulkan_devices` | none | indexed Vulkan devices with optional GPU-wide free and total bytes |
-| `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` system RAM estimate for either runtime |
+| `preflight_image` | `ImageRequest` with an indexed model ID | System RAM estimate and optional Vulkan weight scenarios |
 | `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
 | `get_image_job` | none | latest status with stage, elapsed seconds, optional sampling progress and memory readings, or null |
 | `cancel_image_generation` | job UUID | whether cancellation was accepted |
@@ -384,6 +384,10 @@ The package service shares the application ProcessManager. Image installation an
 ## Image request preflight
 
 The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits and device changes. Preflight works without an installed runtime. Each launch independently rechecks the runtime, selected device, file and memory before spawning.
+
+For Vulkan requests and the offline image catalog, `vramEstimate` carries `storedTotalBytes`, `fp32TotalBytes` and `reserveBytes`. The renderer compares the alternate totals against the detected device's free VRAM after the reserve. Refreshing the device invalidates the previous preflight. Neither the estimate nor any measured byte count is accepted in the request. CPU jobs omit the estimate.
+
+The worker repeats preflight at launch. It stores the resulting `memory.vramEstimate` separately from `memory.vram`, so an unavailable reading leaves the estimate usable. Job status and Gallery compare against the launch reading only. Older rows without estimates remain readable. Gallery settings export and reuse exclude memory data.
 
 ### Managed image execution
 
