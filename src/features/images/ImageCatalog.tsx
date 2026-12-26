@@ -8,6 +8,7 @@ import { catalogMatch } from "../models/catalog";
 import { DownloadRow } from "../models/DownloadRow";
 import type { ImageTarget } from "./ImageDevicePicker";
 import { VramEstimate } from "./VramEstimate";
+import { ImageRamAdvice } from "./ImageRamAdvice";
 
 type CatalogSource = { models: ImageCheckpoint[]; target: ImageTarget; historyJob?: never }
   | { historyJob: ModelDownload; models?: never; target?: never };
@@ -84,9 +85,7 @@ export function ImageOffer({ snapshot, models, job, history, target, online, onR
           <div role="status">
             {estimate ? <>
               <span>{side} × {side} · {formatMemory(estimate.estimatedRamBytes)} RAM estimated · {formatMemory(estimate.usableRamBytes)} usable</span>
-              {estimate.fit === "not_recommended" && <strong>Generation needs about {formatMemory(
-                estimate.estimatedRamBytes + estimate.reservedRamBytes - estimate.availableRamBytes
-              )} more free RAM.</strong>}
+              <ImageRamAdvice report={estimate} width={side} height={side} />
               {estimate.fit === "tight" && <strong>Little RAM would remain after generation starts.</strong>}
             </> : <span>RAM estimate unavailable. Check RAM before generating.</span>}
           </div>

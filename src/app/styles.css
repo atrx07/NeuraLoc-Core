@@ -526,6 +526,13 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .image-fit-result strong { color: var(--accent-strong); }
 .image-fit-result .tight { color: var(--amber); }
 .image-fit-result .not_recommended { color: var(--danger); }
+.image-ram-advice { display: flex; align-items: center; flex-wrap: wrap; width: 100%; gap: 8px 16px; line-height: 1.5; }
+.image-ram-advice > div { flex: 1 1 240px; }
+.image-ram-advice p { font-size: inherit; margin-top: 3px; }
+.image-fit-result .image-ram-advice { padding: 10px 12px; border-left: 2px solid var(--amber); background: var(--surface); }
+.image-fit-result .image-ram-advice strong { color: var(--amber); font-weight: 500; }
+.image-size-restore { margin-top: 9px; padding: 0; border: 0; background: transparent; color: var(--accent-strong); cursor: pointer; }
+.image-size-restore:hover { text-decoration: underline; }
 .image-fit-result dl { width: 100%; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .image-fit-result dd { color: var(--text); margin: 3px 0 0; font-variant-numeric: tabular-nums; }
 .image-fit small { display: block; margin-top: 10px; }

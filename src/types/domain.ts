@@ -172,6 +172,7 @@ export interface ImagePreflight {
   fit: ModelFitLabel;
   confidence: "low";
   vramEstimate?: ImageVramEstimate;
+  smallerSize?: { width: number; height: number; estimatedRamBytes: number };
   weightBytes: number;
   activationBytes: number;
   workspaceBytes: number;

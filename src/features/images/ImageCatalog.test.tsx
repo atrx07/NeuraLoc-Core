@@ -56,6 +56,18 @@ describe("image checkpoint catalog", () => {
     expect(unknown).toContain(">Download<");
   });
 
+  it("previews smaller sizes offline without changing the signed entry or starting a check", () => {
+    const smallerSize = { width: 448, height: 448, estimatedRamBytes: 7.765625 * gib };
+    const tight = { ...estimate, availableRamBytes: 9.8 * gib, usableRamBytes: 7.8 * gib, smallerSize };
+    const html = render({ snapshot: { ...snapshot, estimate: tight } });
+    expect(html).toContain("512 × 512");
+    expect(html).toContain("448 × 448 would use about 7.77 GiB");
+    expect(html).not.toContain('value="smaller"');
+    expect(html).not.toContain(">Download<");
+    const low = { ...estimate, smallerSize: { width: 256, height: 256, estimatedRamBytes: 7.25 * gib } };
+    expect(render({ snapshot: { ...snapshot, estimate: low } })).toContain("2.25 GiB more free RAM");
+  });
+
   it("keeps unverified imports distinct from completed, SHA-256-verified downloads", () => {
     const props = { history: true, online: true, job: { ...job, state: "completed" as const } };
     const manual = render({ ...props, models: [checkpoint] });
