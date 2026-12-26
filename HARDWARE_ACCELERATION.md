@@ -66,6 +66,8 @@ The single-image estimate includes the full file plus a potential float32 copy o
 
 The Vulkan route passes `--backend vulkanN --auto-fit off --max-vram -1` to the [pinned CLI](https://github.com/leejet/stable-diffusion.cpp/blob/master-1283-9c4cbc6/examples/common/common.cpp). This selects one indexed device, disables automatic placement across devices and requests 1 GiB of free VRAM headroom for managed buffers. Actual allocations depend on the runtime and driver. A job can run out of GPU memory even after passing preflight.
 
+When the estimate exceeds usable system RAM, the app checks smaller sizes in 64 px steps down to 256 × 256. Neither side can grow. Weights and workspace stay fixed, so only the activation allowance falls. Among sizes that fit after the reserve, the app prefers the closest aspect ratio and breaks ties by pixel count, largest first. For a request W × H and candidate w × h, the relative error is `abs(wH - hW) / max(wH, hW)`. If no size fits, the shortfall at 256 × 256 includes the reserve. Vulkan readings do not influence this search.
+
 On Windows each image job records the launch estimate and the highest available working set reported by the CLI process's [Windows memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters). The working set measures resident pages in that process. It excludes the desktop app and dedicated VRAM and cannot establish total memory demand under paging. Historical readings are for comparison only. Every launch checks available memory again.
 
 ### Vulkan planning estimates

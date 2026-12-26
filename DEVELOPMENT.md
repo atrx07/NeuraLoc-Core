@@ -47,6 +47,13 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib models::downloads
 npm.cmd test -- src/features/images/ImageCatalog.test.tsx src/features/models/ModelCatalog.test.tsx
 ```
 
+Run the image RAM checks offline with synthetic memory readings. The Rust suite checks both CPU and Vulkan sizing, including aspect ratios, the reserve boundary and the minimum size. The UI tests check when a recheck is available and how the catalog explains a shortfall.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib models::image_fit::tests
+npm.cmd test -- src/features/images/ImageRamAdvice.test.tsx src/features/images/ImageCatalog.test.tsx
+```
+
 The live Chat catalog test is opt-in. It uses about 640 MB of bandwidth and requires an additional 512 MiB disk reserve on the temporary drive. It enables Internet access only in a temporary database, pauses Qwen3 0.6B, reopens the services, resumes via the real CDN, checks the persisted GGUF record and removes its temporary library. Do not run on a metered connection without approval.
 
 ```powershell

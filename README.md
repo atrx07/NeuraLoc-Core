@@ -116,7 +116,11 @@ Search by name, family or path. Recheck after replacing a file. Removing a libra
 
 ### Estimate RAM before generation
 
-In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check RAM**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Try a second resolution to compare estimates. Recheck the header explicitly if the file changed.
+In **Images**, choose the memory icon beside a header-checked checkpoint. Enter a prompt and select **Check RAM**. The check reads the header and samples available RAM without loading weights, starting the runtime or saving the prompt. Recheck the header explicitly if the file changed.
+
+If the estimate exceeds usable RAM, Images looks for a smaller size and flags any change in aspect ratio. Select **Try … and recheck** to apply the suggested dimensions and take a fresh reading. Your prompts, steps, CFG scale, seed and compute device stay the same. **Restore …** brings back the original dimensions and clears the report. Starting a job still requires **Generate image**.
+
+If even 256 × 256 exceeds the budget, Images shows how much more free RAM you need. The offline SD 1.5 catalog preview also shows size guidance before you download anything.
 
 The estimate covers one image and leaves the larger of 2 GiB or 10% of system RAM in reserve. Both routes use the same low-confidence system RAM estimate. Run it again after other apps change memory usage. Insufficient system RAM blocks generation on both CPU and Vulkan.
 

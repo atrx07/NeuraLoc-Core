@@ -217,6 +217,8 @@ For both runtimes, Rust checks request limits, revalidates the indexed file and 
 
 Single-image generation supports CPU or an explicitly selected Vulkan device. Each launch checks the package, device, checkpoint and RAM. A changed GPU index or name stops the job before checkpoint access. Jobs support progress, cancellation, validated PNG publishing and preview by ID.
 
+When RAM is tight, Images can suggest a smaller size, check it again and restore the original dimensions. The signed preview explains any remaining shortfall at 256 × 256. The Windows desktop check covered this flow with a synthetic SDXL header. Include the suggested size in real-checkpoint comparisons when a smaller resolution fits.
+
 Gallery browses saved images across restarts, shows per-file errors and bounded thumbnails, downloads full-resolution PNGs and exports settings as JSON. Reuse requires a fresh prompt and memory check. Native Windows checks with fixtures covered crash cleanup and both downloads on 2026-12-26. Image Studio and Gallery show the launch estimate and the Windows peak working set when available. The opt-in SD 1.x smoke tests in `DEVELOPMENT.md` check the saved readings, cancellation and reopening.
 
 Run the CPU and Vulkan tests separately when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Confirm real CLI step reporting. Record both VRAM scenarios, the GPU-wide launch reading, lowest free memory and sample count alongside the process RAM report. Use process-specific measurements for calibration where available. Account for other applications when interpreting these readings. SDXL validation and CUDA support remain pending.
