@@ -115,13 +115,33 @@ impl ImageRequest {
         size: u64,
         memory: &MemoryInfo,
     ) -> AppResult<ImagePreflight> {
+        ImagePreflight::estimate(
+            model.family,
+            size,
+            model.expanded_bytes,
+            self.width,
+            self.height,
+            memory,
+        )
+    }
+}
+
+impl ImagePreflight {
+    pub(crate) fn estimate(
+        family: &str,
+        size: u64,
+        expanded: u64,
+        width: u32,
+        height: u32,
+        memory: &MemoryInfo,
+    ) -> AppResult<Self> {
         if memory.total_bytes == 0 || memory.available_bytes > memory.total_bytes {
             return Err(AppError::Probe(
                 "Current RAM is unknown. Retry the memory check.".into(),
             ));
         }
         // Provisional CPU allowances for one image, not measured engine peaks.
-        let (bytes_per_pixel, workspace_bytes) = match model.family {
+        let (bytes_per_pixel, workspace_bytes) = match family {
             "SD 1.x" => (4096, GIB),
             "SDXL base" => (6144, 2 * GIB),
             _ => {
@@ -130,9 +150,9 @@ impl ImageRequest {
                 ))
             }
         };
-        let activation_bytes = u64::from(self.width) * u64::from(self.height) * bytes_per_pixel;
+        let activation_bytes = u64::from(width) * u64::from(height) * bytes_per_pixel;
         let weight_bytes = size
-            .checked_add(model.expanded_bytes)
+            .checked_add(expanded)
             .ok_or_else(|| AppError::InvalidImage("Weight estimate overflow.".into()))?;
         let estimated_ram_bytes = weight_bytes
             .checked_add(activation_bytes + workspace_bytes)

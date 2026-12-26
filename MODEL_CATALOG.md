@@ -8,6 +8,14 @@ Schema 1 accepts only the reviewed Qwen3 text models, exact filenames at immutab
 
 `get_model_catalog` takes no arguments and returns the verified catalog and a fresh CPU fit estimate per ID. Failure disables catalog data only; local imports remain independent. No refresh endpoint is enabled.
 
+### Image catalog
+
+`catalog/image.json` is an independent, offline development snapshot. Rust checks `image.sig` with its own pinned Ed25519 public key before parsing it. The one-time `image-dev-1` private key was generated in memory and discarded. A verification failure leaves the Chat catalog and local checkpoint import available.
+
+The single entry is [Comfy-Org's FP16 conversion of Stable Diffusion 1.5](https://huggingface.co/Comfy-Org/stable-diffusion-1.5). The [pinned file](https://huggingface.co/Comfy-Org/stable-diffusion-1.5/blob/4fddeb7f9096623f1b77f4708feb96126a08a0cf/v1-5-pruned-emaonly-fp16.safetensors) has a published SHA-256 and length of 2,132,696,762 bytes. Review the [CreativeML Open RAIL-M license](https://huggingface.co/spaces/CompVis/stable-diffusion-license) before use. No model weights ship in the repository or application.
+
+`get_image_catalog` requires no arguments or network access. The signed entry records 1,145 tensors and a 4,264,989,544-byte potential float32 copy from the safetensors header. The desktop app uses the same memory calculation as Image Studio for a single 512 × 512 image with the current system reserve. A missing RAM reading leaves the estimate unavailable.
+
 ### Native model transfers
 
 The native commands accept a catalog ID, never a renderer URL or path. Each start rechecks the signed entry and Internet access. Disabling access requests a pause. Only one transfer runs at a time; startup marks interrupted work paused and never reconnects automatically. Expand a Catalog entry to start a transfer. The Downloads view shares progress and pause/resume, retry and confirmed restart actions with Catalog. A completed transfer refreshes the library and Chat model options without selecting a different model. Chat embeds the same catalog in a modal. Use in Chat resolves the exact Ready library record by size and SHA-256 before routing its ID through the usual runtime, memory and conversation-switch checks. A filename match alone never enables this action.

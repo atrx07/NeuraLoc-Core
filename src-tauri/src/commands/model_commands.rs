@@ -57,6 +57,11 @@ pub fn get_model_catalog() -> Result<crate::catalog::CatalogSnapshot, IpcError> 
 }
 
 #[tauri::command]
+pub fn get_image_catalog() -> Result<crate::catalog::image::Snapshot, IpcError> {
+    crate::catalog::image::snapshot().map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn list_image_checkpoints(
     state: State<'_, AppState>,
 ) -> Result<Vec<ImageCheckpoint>, IpcError> {

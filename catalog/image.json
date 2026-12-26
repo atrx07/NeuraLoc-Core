@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": 1,
+  "createdAt": "2026-12-26T06:13:00Z",
+  "keyId": "image-dev-1",
+  "id": "sd15-ema-fp16",
+  "name": "Stable Diffusion 1.5",
+  "family": "SD 1.x",
+  "task": "text-to-image",
+  "format": "safetensors",
+  "precision": "FP16",
+  "license": "CreativeML Open RAIL-M",
+  "licenseUrl": "https://huggingface.co/spaces/CompVis/stable-diffusion-license",
+  "fileName": "v1-5-pruned-emaonly-fp16.safetensors",
+  "url": "https://huggingface.co/Comfy-Org/stable-diffusion-1.5/resolve/4fddeb7f9096623f1b77f4708feb96126a08a0cf/v1-5-pruned-emaonly-fp16.safetensors",
+  "sizeBytes": 2132696762,
+  "sha256": "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+  "tensorCount": 1145,
+  "expandedBytes": 4264989544
+}

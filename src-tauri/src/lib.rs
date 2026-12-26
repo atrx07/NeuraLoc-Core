@@ -72,6 +72,7 @@ pub fn run() {
             commands::model_commands::recheck_image_checkpoint,
             commands::model_commands::remove_image_checkpoint,
             commands::model_commands::get_model_catalog,
+            commands::model_commands::get_image_catalog,
             commands::model_commands::list_model_downloads,
             commands::model_commands::start_model_download,
             commands::model_commands::pause_model_download,

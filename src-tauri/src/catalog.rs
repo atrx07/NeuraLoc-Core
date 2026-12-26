@@ -1,3 +1,5 @@
+pub(crate) mod image;
+
 use std::collections::HashSet;
 
 use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
@@ -93,6 +95,16 @@ fn invalid() -> AppError {
 }
 
 fn verify(bytes: &[u8], signature: &str) -> AppResult<Catalog> {
+    let catalog: Catalog = signed_document(bytes, signature, &PUBLIC_KEY)?;
+    catalog.validate()?;
+    Ok(catalog)
+}
+
+fn signed_document<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    signature: &str,
+    key: &[u8; 32],
+) -> AppResult<T> {
     let signature = signature.trim();
     if bytes.len() > 512 * 1024 || !hex(signature, 128) {
         return Err(invalid());
@@ -102,12 +114,10 @@ fn verify(bytes: &[u8], signature: &str) -> AppResult<Catalog> {
         *byte =
             u8::from_str_radix(&signature[index * 2..index * 2 + 2], 16).map_err(|_| invalid())?;
     }
-    UnparsedPublicKey::new(&ED25519, PUBLIC_KEY)
+    UnparsedPublicKey::new(&ED25519, key)
         .verify(bytes, &detached)
         .map_err(|_| invalid())?;
-    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    catalog.validate()?;
-    Ok(catalog)
+    serde_json::from_slice(bytes).map_err(|_| invalid())
 }
 
 fn hex(value: &str, len: usize) -> bool {
