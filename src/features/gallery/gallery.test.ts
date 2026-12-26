@@ -19,6 +19,7 @@ describe("Gallery", () => {
       ...settings, modelId: "private-local-id", path: "C:/private/file.png",
       vulkanDevice: { index: 0, name: "Private GPU" },
       memory: { estimatedRamBytes: 1, peakWorkingSetBytes: null,
+        vramEstimate: { storedTotalBytes: 512, fp32TotalBytes: 768, reserveBytes: 256 },
         vram: { totalBytes: 4096, freeAtLaunchBytes: 2048, lowestFreeBytes: 512, samples: 3 } },
       prompt: "private prompt", negativePrompt: "private negative prompt", extra: "future field",
     };
@@ -64,6 +65,7 @@ describe("Gallery", () => {
       seed: 0, cfgScale: 6.5, packageId: "test", sampler: "euler", backend: "vulkan",
     };
     const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30,
+      vramEstimate: { storedTotalBytes: 512, fp32TotalBytes: 768, reserveBytes: 256 },
       vram: { totalBytes: 4096, freeAtLaunchBytes: 2048, lowestFreeBytes: 512, samples: 3 } };
     useAppStore.getState().reuseImageSettings({ ...preset, memory, vulkanDevice: { index: 1, name: "GPU" } });
     expect(useAppStore.getState()).toMatchObject({ activeView: "images", imagePreset: preset, imageJob: null });

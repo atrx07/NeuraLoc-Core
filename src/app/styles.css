@@ -436,6 +436,8 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .vram-snapshot meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
 .vram-snapshot span:last-child, .vram-history span { color: var(--muted); }
 .image-job .vram-history { margin-top: 9px; }
+.image-job .vram-estimate { margin-top: 10px; }
+.gallery-info .vram-estimate { margin-bottom: 13px; }
 .gallery-info .vram-history { display: grid; margin-bottom: 14px; line-height: 1.45; }
 .image-device p button { border: 0; background: none; color: var(--accent-strong); padding: 0; text-decoration: underline; cursor: pointer; }
 .image-library .error-banner span, .image-library .notice-banner span { overflow-wrap: anywhere; }

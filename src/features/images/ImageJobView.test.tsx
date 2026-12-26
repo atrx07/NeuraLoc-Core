@@ -37,6 +37,22 @@ describe("Image job progress", () => {
     expect(render({ vulkanDevice })).not.toContain("VRAM across all apps");
   });
 
+  it("compares estimates with launch free memory even if later samples fall to zero", () => {
+    const gib = 2 ** 30;
+    const vulkanDevice = { index: 1, name: "Test GPU" };
+    const memory = { estimatedRamBytes: 8 * gib, peakWorkingSetBytes: 5 * gib,
+      vramEstimate: { storedTotalBytes: 4 * gib, fp32TotalBytes: 6 * gib, reserveBytes: gib } };
+    const vram = { totalBytes: 8 * gib, freeAtLaunchBytes: 7 * gib, lowestFreeBytes: 0, samples: 2 };
+    for (const phase of ["running", "completed", "cancelled"] as const) {
+      const html = render({ vulkanDevice, memory: { ...memory, vram }, phase });
+      expect(html).toContain("Budget at launch");
+      expect(html).toContain("Lowest free 0 MiB");
+      expect(html).not.toContain("exceed");
+    }
+    expect(render({ vulkanDevice, memory })).toContain("Free VRAM was unavailable at launch");
+    expect(render({ memory })).not.toContain("Vulkan VRAM estimates");
+  });
+
   it("shows the selected GPU throughout the job", () => {
     const vulkanDevice = { index: 1, name: "Test GPU" };
     expect(render({ vulkanDevice })).toContain("Generating on Vulkan");
@@ -50,14 +66,14 @@ describe("Image job progress", () => {
   it("shows the launch estimate and the observed process peak during and after a job", () => {
     const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: 5 * 2 ** 30 };
     for (const phase of ["running", "completed", "cancelled", "failed"] as const) {
-      expect(render({ phase, memory })).toContain("Estimated RAM 8.0 GB · Peak working set 5.0 GB");
+      expect(render({ phase, memory })).toContain("Estimated RAM 8.00 GiB · Peak working set 5.00 GiB");
     }
   });
 
   it("distinguishes an unavailable reading from a job that has not launched", () => {
     expect(render({ phase: "preparing" })).not.toContain("Estimated RAM");
     const memory = { estimatedRamBytes: 8 * 2 ** 30, peakWorkingSetBytes: null };
-    expect(render({ memory })).toContain("Estimated RAM 8.0 GB · Peak working set unavailable");
+    expect(render({ memory })).toContain("Estimated RAM 8.00 GiB · Peak working set unavailable");
   });
 
   it("shows the runtime sampling count, estimate and elapsed time", () => {

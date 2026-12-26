@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileJson, ImageOff,
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageOutput, ImagePage } from "../../types/domain";
-import { formatBytes } from "../../utils/format";
+import { formatMemory } from "../../utils/format";
 import { ImagePreview } from "../images/ImagePreview";
 import { VramHistory } from "../images/ImageVram";
 import { imageExport } from "./export";
@@ -89,13 +89,13 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
           <div><dt>Sampler</dt><dd>{p.sampler}</dd></div>
           <div><dt>Backend</dt><dd>{p.backend === "vulkan" ? "Vulkan" : "CPU"}</dd></div>
           {p.memory && <>
-            <div><dt>Estimated RAM</dt><dd>{formatBytes(p.memory.estimatedRamBytes)}</dd></div>
-            <div><dt>Peak working set</dt><dd>{formatBytes(p.memory.peakWorkingSetBytes)}</dd></div>
+            <div><dt>Estimated RAM</dt><dd>{formatMemory(p.memory.estimatedRamBytes)}</dd></div>
+            <div><dt>Peak working set</dt><dd>{p.memory.peakWorkingSetBytes === null ? "Not reported" : formatMemory(p.memory.peakWorkingSetBytes)}</dd></div>
           </>}
           {p.vulkanDevice && <div className="gallery-device"><dt>Device</dt><dd>Vulkan {p.vulkanDevice.index} · {p.vulkanDevice.name}</dd></div>}
           <div><dt>Runtime</dt><dd>{p.packageId}</dd></div>
         </dl>
-        {p.memory?.vram && <VramHistory report={p.memory.vram} />}
+        {p.vulkanDevice && p.memory && <VramHistory memory={p.memory} />}
       </> : <p>The saved settings could not be verified.</p>}
       {item.path && <div className="gallery-path"><span>Saved PNG</span><p>{item.path}</p></div>}
       {p && <div className="gallery-reuse">

@@ -1,6 +1,6 @@
-import type { DetectedVulkanDevice, ImageVram } from "../../types/domain";
-
+import type { DetectedVulkanDevice, ImageMemory, ImageVram } from "../../types/domain";
 import { formatMemory as amount } from "../../utils/format";
+import { VramEstimate } from "./VramEstimate";
 
 export function VramSnapshot({ reading }: { reading: NonNullable<DetectedVulkanDevice["vram"]> }) {
   const { freeBytes, totalBytes } = reading;
@@ -13,7 +13,15 @@ export function VramSnapshot({ reading }: { reading: NonNullable<DetectedVulkanD
   </div>;
 }
 
-export function VramHistory({ report, active = false }: { report: ImageVram; active?: boolean }) {
+export function VramHistory({ memory, active = false }: { memory: ImageMemory; active?: boolean }) {
+  const { vram, vramEstimate } = memory;
+  return <>
+    {vramEstimate && <VramEstimate estimate={vramEstimate} freeBytes={vram?.freeAtLaunchBytes} at="launch" />}
+    {vram && <VramSamples report={vram} active={active} />}
+  </>;
+}
+
+function VramSamples({ report, active }: { report: ImageVram; active: boolean }) {
   const { totalBytes, freeAtLaunchBytes, lowestFreeBytes, samples } = report;
   return <div className="vram-history">
     <strong>VRAM across all apps</strong>

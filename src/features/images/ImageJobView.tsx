@@ -3,7 +3,7 @@ import { Images, LoaderCircle, Square } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { imageRunning, useAppStore } from "../../stores/app-store";
 import type { ImageJob } from "../../types/domain";
-import { formatBytes } from "../../utils/format";
+import { formatMemory } from "../../utils/format";
 import { ImagePreview } from "./ImagePreview";
 import { VramHistory } from "./ImageVram";
 
@@ -74,10 +74,10 @@ export function ImageJobView({ job, name }: { job: ImageJob; name?: string }) {
     {device && <p>Vulkan {device.index} · {device.name}</p>}
     {job.phase === "running" && job.sampling && <SamplingProgress {...job.sampling} />}
     {job.memory && <p>
-      Estimated RAM {formatBytes(job.memory.estimatedRamBytes)}
-      {" · "}Peak working set {job.memory.peakWorkingSetBytes === null ? "unavailable" : formatBytes(job.memory.peakWorkingSetBytes)}
+      Estimated RAM {formatMemory(job.memory.estimatedRamBytes)}
+      {" · "}Peak working set {job.memory.peakWorkingSetBytes === null ? "unavailable" : formatMemory(job.memory.peakWorkingSetBytes)}
     </p>}
-    {job.memory?.vram && <VramHistory report={job.memory.vram} active={job.phase === "running"} />}
+    {device && job.memory && <VramHistory memory={job.memory} active={job.phase === "running"} />}
     {(job.error || error) && <p role="alert">{job.error || error}</p>}
     {job.phase === "completed" && <ImagePreview id={job.id} />}
     {job.path && <p className="image-path">{job.path}</p>}
