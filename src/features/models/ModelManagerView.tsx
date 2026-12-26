@@ -353,7 +353,7 @@ export function ModelManagerView() {
     <div className="library-workspace model-library">
       <div className="section-toolbar">
         <div><h2>{downloadsOpen ? "Model downloads" : catalogOpen ? "Model catalog" : "Local model library"}</h2>
-          <p>{downloadsOpen || catalogOpen ? "Bundled GGUF models for llama.cpp / Windows CPU" : "GGUF files are indexed in place and inspected before any engine can load them."}</p></div>
+          <p>{downloadsOpen ? "Chat models and image checkpoints" : catalogOpen ? "Bundled GGUF models for llama.cpp / Windows CPU" : "GGUF files are indexed in place and inspected before any engine can load them."}</p></div>
         <div className="toolbar-actions">
           <button className="secondary-button" disabled={operation !== null} onClick={() => void scanFolder()} type="button">
             <FolderSearch size={16} /> Scan folder

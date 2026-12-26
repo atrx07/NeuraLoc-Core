@@ -3,7 +3,7 @@ import { ImagePlus, LoaderCircle, MemoryStick } from "lucide-react";
 import { imageRunning, useAppStore } from "../../stores/app-store";
 import { bridge } from "../../services/bridge";
 import type { ImageCheckpoint, ImageParameters, ImagePreflight } from "../../types/domain";
-import { formatBytes } from "../../utils/format";
+import { formatMemory } from "../../utils/format";
 import type { ImageTarget } from "./ImageDevicePicker";
 
 const fitLabels = {
@@ -84,17 +84,17 @@ export function ImageFitForm({ model, preset, target }: {
     {error && <small role="alert">{error}</small>}
     {report && <div className="image-fit-result" role="status">
       <strong className={report.fit}>{fitLabels[report.fit]}</strong>
-      <span>{formatBytes(report.estimatedRamBytes)} estimated / {formatBytes(report.usableRamBytes)} usable</span>
+      <span>{formatMemory(report.estimatedRamBytes)} estimated / {formatMemory(report.usableRamBytes)} usable</span>
       <span>Low confidence · 1 image{target.device && " · VRAM unchecked"}</span>
       <button className="primary-button" type="submit" value="generate" disabled={running || checking || report.fit === "not_recommended"}>
         <ImagePlus size={16} /> Generate image
       </button>
       <dl>
-        <div><dt>Weights + copy</dt><dd>{formatBytes(report.weightBytes)}</dd></div>
-        <div><dt>Activations</dt><dd>{formatBytes(report.activationBytes)}</dd></div>
-        <div><dt>Workspace</dt><dd>{formatBytes(report.workspaceBytes)}</dd></div>
-        <div><dt>Available RAM</dt><dd>{formatBytes(report.availableRamBytes)}</dd></div>
-        <div><dt>System reserve</dt><dd>{formatBytes(report.reservedRamBytes)}</dd></div>
+        <div><dt>Weights + copy</dt><dd>{formatMemory(report.weightBytes)}</dd></div>
+        <div><dt>Activations</dt><dd>{formatMemory(report.activationBytes)}</dd></div>
+        <div><dt>Workspace</dt><dd>{formatMemory(report.workspaceBytes)}</dd></div>
+        <div><dt>Available RAM</dt><dd>{formatMemory(report.availableRamBytes)}</dd></div>
+        <div><dt>System reserve</dt><dd>{formatMemory(report.reservedRamBytes)}</dd></div>
       </dl>
     </div>}
   </form>;

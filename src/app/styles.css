@@ -399,6 +399,23 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .empty-state h2 { font-size: 18px; }
 .empty-state p { margin: 7px 0 17px; font-size: 12px; }
 .image-library .section-toolbar { flex-wrap: wrap; }
+.image-offer { font-size: 12px; }
+.image-offer-toggle { display: flex; align-items: center; gap: 9px; width: 100%; padding: 12px 22px; background: transparent; border: 0; border-bottom: 1px solid var(--border-soft); text-align: left; cursor: pointer; }
+.image-offer-toggle span { font-weight: 600; color: var(--accent-strong); }
+.image-offer-toggle svg { margin-left: auto; }
+.image-offer-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.image-offer-toggle:hover { background: var(--surface-hover); }
+.image-offer-body { padding: 18px 22px 14px; display: grid; gap: 7px; border-bottom: 1px solid var(--border-soft); }
+.image-offer-title, .image-offer-title span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 11px; }
+.image-offer-title h3 { margin: 0; font-size: 15px; }
+.image-offer-title span { color: var(--muted); }
+.image-offer-title span:last-child { color: var(--accent-strong); font-size: 11px; gap: 5px; margin-left: auto; }
+.image-offer-ram { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block: 4px; background: var(--surface); border-radius: 5px; padding: 9px 11px; font-variant-numeric: tabular-nums; }
+.image-offer-ram strong { display: block; margin-top: 4px; color: var(--amber); font-weight: 500; }
+.image-offer-warning { color: var(--amber); }
+.image-offer summary { color: var(--accent-strong); cursor: pointer; width: fit-content; }
+.image-offer .catalog-detail:not([hidden]) { padding: 12px 0 0; border: 0; }
+.image-library-hint { margin: 14px 22px; font-size: 12px; line-height: 1.6; }
 .image-device { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; padding: 14px 22px; border-bottom: 1px solid var(--border-soft); font-size: 12px; }
 .image-device label { font-weight: 600; }
 .image-device select { flex: 1 1 220px; min-width: 0; max-width: 420px; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--input); color: var(--text); text-overflow: ellipsis; }
@@ -415,7 +432,7 @@ button.catalog-row:hover, .catalog-row[aria-expanded="true"] { background: var(-
 .image-device p button { border: 0; background: none; color: var(--accent-strong); padding: 0; text-decoration: underline; cursor: pointer; }
 .image-library .error-banner span, .image-library .notice-banner span { overflow-wrap: anywhere; }
 .checkpoint-list { list-style: none; margin: 0; padding: 0; }
-.checkpoint-list li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 155px 92px 114px; gap: 12px; padding: 15px 22px; border-bottom: 1px solid var(--border-soft); }
+.checkpoint-list li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 155px 105px 114px; gap: 12px; padding: 15px 22px; border-bottom: 1px solid var(--border-soft); }
 .checkpoint-list .model-primary span { user-select: text; }
 .checkpoint-list .model-state { justify-self: start; }
 .checkpoint-list small { grid-column: 1 / -1; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import type { CatalogEntry, ModelDownload, ModelRecord } from "../../types/domain";
+import type { CatalogAsset, CatalogEntry, ModelDownload, ModelRecord } from "../../types/domain";
 
 export function transferring(job: ModelDownload) {
   return job.state === "queued" || job.state === "downloading" || job.state === "verifying";
@@ -25,12 +25,12 @@ export function filterCatalog(entries: CatalogEntry[], query: string, quantizati
 
 type CatalogCandidate = Pick<ModelRecord, "path" | "verificationState" | "sha256" | "sizeBytes">;
 
-export function installedCatalogModel<T extends CatalogCandidate>(entry: CatalogEntry, models: T[]) {
+export function installedCatalogModel<T extends CatalogCandidate>(entry: CatalogAsset, models: T[]) {
   return models.find((model) => model.verificationState === "ready" && entry.sizeBytes === model.sizeBytes
     && model.sha256?.toLowerCase() === entry.sha256);
 }
 
-export function catalogMatch(entry: CatalogEntry, models: CatalogCandidate[]) {
+export function catalogMatch(entry: CatalogAsset, models: CatalogCandidate[]) {
   if (installedCatalogModel(entry, models)) return "Installed";
   const possible = models.some((model) => model.verificationState === "ready" && entry.sizeBytes === model.sizeBytes
     && !model.sha256 && model.path.split(/[\\/]/).pop()?.toLowerCase() === entry.fileName.toLowerCase());

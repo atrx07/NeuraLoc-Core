@@ -2,17 +2,17 @@ import { Download, Pause, Play, RefreshCw, RotateCcw, Settings2 } from "lucide-r
 import { useState, type ReactNode } from "react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
-import type { CatalogEntry, ModelDownload } from "../../types/domain";
-import { formatBytes } from "../../utils/format";
+import type { CatalogEntry, ImageCatalogEntry, ModelDownload } from "../../types/domain";
+import { formatDownloadSize } from "../../utils/format";
 import { downloadAction, transferring } from "./catalog";
 
 const labels: Record<ModelDownload["state"], string> = {
   queued: "Connecting", downloading: "Downloading", paused: "Paused",
-  failed: "Failed", verifying: "Verifying SHA-256 and GGUF", completed: "Completed",
+  failed: "Failed", verifying: "Verifying SHA-256", completed: "Completed",
 };
 
 export function DownloadRow({ entry, job, online, installed, children }: {
-  entry: CatalogEntry; job?: ModelDownload; online: boolean; installed: boolean;
+  entry: CatalogEntry | ImageCatalogEntry; job?: ModelDownload; online: boolean; installed: boolean;
   children?: ReactNode;
 }) {
   const busy = useAppStore((state) => state.downloads.some(transferring));
@@ -33,7 +33,10 @@ export function DownloadRow({ entry, job, online, installed, children }: {
         return;
       }
       setPending(true);
-      if (restart && !await bridge.confirmRestartDownload(entry.fileName)) return;
+      const fresh = action === "Download" || action === "Reinstall" || !received;
+      if (restart) {
+        if (!await bridge.confirmRestartDownload(entry.fileName)) return;
+      } else if (fresh && "licenseUrl" in entry && !await bridge.confirmImageDownload(entry)) return;
       const result = await bridge.startModelDownload(entry.id, restart);
       // The command also returns the terminal state if event delivery was interrupted.
       const store = useAppStore.getState();
@@ -51,7 +54,8 @@ export function DownloadRow({ entry, job, online, installed, children }: {
     <div className="download-info">
       <strong>{entry.fileName}</strong>
       <span>{installed ? "Installed" : job ? labels[job.state] : "Hugging Face"}
-        {" / "}{job && !installed && job.state !== "completed" && `${percent}% / ${formatBytes(received)} of `}{formatBytes(entry.sizeBytes)}
+        {job?.state === "verifying" && !installed && ` and ${entry.format === "gguf" ? "GGUF" : entry.format}`}
+        {" / "}{job && !installed && job.state !== "completed" && `${percent}% / ${formatDownloadSize(received)} of `}{formatDownloadSize(entry.sizeBytes)}
       </span>
       {job && job.state !== "completed" && !installed &&
         <progress aria-label={`Download progress for ${entry.name}`} max={entry.sizeBytes} value={received} />}

@@ -83,6 +83,7 @@ export interface ImageCheckpoint {
   displayName: string;
   path: string;
   sizeBytes: number;
+  sha256: string | null;
   family: string;
   tensorCount: number;
   verificationState: ModelVerificationState;
@@ -240,21 +241,38 @@ export interface ModelDownload {
   error: string | null;
 }
 
-export interface CatalogEntry {
+export interface CatalogAsset {
   id: string;
   name: string;
   family: string;
   task: string;
   format: string;
-  quantization: string;
-  parameterCount: number;
-  contextLength: number;
   sizeBytes: number;
   sha256: string;
   license: string;
-  tags: string[];
   fileName: string;
   url: string;
+}
+
+export interface ImageCatalogEntry extends CatalogAsset {
+  precision: string;
+  licenseUrl: string;
+  tensorCount: number;
+  expandedBytes: number;
+}
+
+export interface ImageCatalogSnapshot {
+  entry: ImageCatalogEntry;
+  side: number;
+  estimate: ImagePreflight | null;
+  demo?: boolean;
+}
+
+export interface CatalogEntry extends CatalogAsset {
+  quantization: string;
+  parameterCount: number;
+  contextLength: number;
+  tags: string[];
   projectorRequired: boolean;
   packageId: string;
   kvBytesPerToken: number;

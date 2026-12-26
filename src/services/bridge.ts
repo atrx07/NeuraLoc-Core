@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { formatDownloadSize } from "../utils/format";
 import llamaManifest from "../../src-tauri/manifests/llama-cpp-b9986-windows-x86_64-cpu.json";
 import imageManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json";
 import vulkanManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-vulkan.json";
@@ -21,6 +22,8 @@ import type {
   EngineRuntimeStatus,
   EventEnvelope,
   HardwareSnapshot,
+  ImageCatalogEntry,
+  ImageCatalogSnapshot,
   ImageCheckpoint,
   ImageJob,
   ImagePage,
@@ -131,6 +134,20 @@ export const bridge = {
     if (isTauri()) return invoke<AppSettings>("update_settings", { patch });
     demoSettings = { ...demoSettings, ...patch };
     return { ...demoSettings };
+  },
+
+  async getImageCatalog(): Promise<ImageCatalogSnapshot> {
+    if (isTauri()) return invoke<ImageCatalogSnapshot>("get_image_catalog");
+    if (!import.meta.env.DEV) throw new Error("Catalog verification requires the desktop app.");
+    const { default: entry } = await import("../../catalog/image.json");
+    return { entry, side: 512, estimate: null, demo: true };
+  },
+
+  async confirmImageDownload(entry: ImageCatalogEntry): Promise<boolean> {
+    if (!isTauri()) return false;
+    return confirm(`Download ${entry.name} (${formatDownloadSize(entry.sizeBytes)}) from Comfy-Org on Hugging Face?\n\nLicense: ${entry.license}\n${entry.licenseUrl}\n\nThe checkpoint will be verified and added to Images. Generation requires a separate runtime and RAM check.`, {
+      title: "Download image checkpoint", kind: "info", okLabel: "Download", cancelLabel: "Cancel",
+    });
   },
 
   async listImageCheckpoints(): Promise<ImageCheckpoint[]> {

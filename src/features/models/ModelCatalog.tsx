@@ -3,8 +3,9 @@ import { AlertTriangle, ChevronDown, LoaderCircle, RefreshCw, Search, ShieldChec
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import { DownloadRow } from "./DownloadRow";
+import { ImageCatalog } from "../images/ImageCatalog";
 import type { CatalogSnapshot, ModelRecord } from "../../types/domain";
-import { formatBytes } from "../../utils/format";
+import { formatBytes, formatDownloadSize } from "../../utils/format";
 import { fitLabel, modelFitTitle } from "../chat/model-selection";
 import { catalogMatch, filterCatalog, installedCatalogModel } from "./catalog";
 
@@ -52,7 +53,7 @@ export function ModelCatalog({ models, downloadsOnly, browse, installedAction }:
       const entry = catalog.entries.find((item) => item.id === job.catalogId);
       return entry ? <DownloadRow key={entry.id} entry={entry} job={job} online={online}
         installed={catalogMatch(entry, models) === "Installed"} /> :
-        <div className="warning-banner" key={job.catalogId}>{job.catalogId} is no longer in the signed catalog.</div>;
+        <ImageCatalog key={job.catalogId} historyJob={job} />;
     }) : <div className="empty-state"><h2>No model downloads</h2>
       <button className="secondary-button" type="button" onClick={browse}><Search size={15} /> Browse catalog</button>
     </div>}
@@ -91,7 +92,7 @@ export function ModelCatalog({ models, downloadsOnly, browse, installedAction }:
                 <span>{entry.format.toUpperCase()} / {entry.quantization}</span>
                 {match && <small className={match === "Installed" ? "installed" : ""}>{match}</small>}
               </span>
-              <span>{formatBytes(entry.sizeBytes)}</span>
+              <span>{formatDownloadSize(entry.sizeBytes)}</span>
               <span className="catalog-fit" title={fit && modelFitTitle(fit)}>
                 {fit ? <><strong>{formatBytes(fit.estimatedRamBytes)}</strong>
                   <small className={fit.fit}>{fitLabel(fit.fit)}</small></> : "Unconfirmed"}

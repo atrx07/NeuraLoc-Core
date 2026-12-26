@@ -1,8 +1,6 @@
 import type { DetectedVulkanDevice, ImageVram } from "../../types/domain";
 
-function amount(bytes: number) {
-  return bytes < 2 ** 30 ? `${Math.round(bytes / 2 ** 20)} MiB` : `${(bytes / 2 ** 30).toFixed(2)} GiB`;
-}
+import { formatMemory as amount } from "../../utils/format";
 
 export function VramSnapshot({ reading }: { reading: NonNullable<DetectedVulkanDevice["vram"]> }) {
   const { freeBytes, totalBytes } = reading;
