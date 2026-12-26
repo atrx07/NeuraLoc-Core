@@ -443,13 +443,16 @@ impl ProcessManager {
         let path = system_tool(executable)
             .ok_or_else(|| AppError::Probe("System tool unavailable".into()))?;
         let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-        self.private_probe(
-            &path,
-            &args,
-            SpawnOptions::default(),
-            Duration::from_secs(4),
-        )
-        .await
+        let mut options = SpawnOptions::default();
+        // Some Windows NVML builds require ProgramFiles for initialization.
+        // Keep this exception local to the NVIDIA utility.
+        if executable == "nvidia-smi.exe" {
+            if let Ok(root) = std::env::var("ProgramFiles") {
+                options.environment.insert("ProgramFiles".into(), root);
+            }
+        }
+        self.private_probe(&path, &args, options, Duration::from_secs(4))
+            .await
     }
 
     // System telemetry goes only to its caller. Register each short-lived child
