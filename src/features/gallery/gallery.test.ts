@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageParameters } from "../../types/domain";
-import { imageExport } from "./export";
+import { imageExport, memoryExport } from "./export";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +43,46 @@ describe("Gallery", () => {
   it("keeps the browser demo independent of local outputs", async () => {
     vi.stubGlobal("window", {});
     expect(await bridge.listImageOutputs(100)).toEqual({ items: [], total: 0, page: 0, pageCount: 1 });
+  });
+
+  it("previews the exact memory download and excludes private and future fields at every level", () => {
+    const gib = 2 ** 30;
+    const ramAtLaunch = { family: "SD 1.x" as const, weightBytes: 6 * gib, activationBytes: gib,
+      workspaceBytes: gib, availableRamBytes: 11 * gib, reservedRamBytes: 2 * gib, usableRamBytes: 9 * gib };
+    const vramEstimate = { storedTotalBytes: 4 * gib, fp32TotalBytes: 6 * gib, reserveBytes: gib };
+    const vram = { totalBytes: 8 * gib, freeAtLaunchBytes: 6 * gib, lowestFreeBytes: 0, samples: 12 };
+    const record = {
+      backend: "vulkan" as const, width: 512, height: 512, steps: 9,
+      modelId: "private", modelName: "private file", packageId: "private", path: "private",
+      prompt: "private", negativePrompt: "private", seed: 1234, cfgScale: 6.5, sampler: "euler",
+      vulkanDevice: { index: 4, name: "Private GPU" },
+      memory: { estimatedRamBytes: 8 * gib, peakWorkingSetBytes: 5 * gib, future: "private",
+        ramAtLaunch: { ...ramAtLaunch, fileName: "private" },
+        vramEstimate: { ...vramEstimate, device: "private" },
+        vram: { ...vram, location: "private" } },
+    };
+    const file = memoryExport(record)!;
+    expect(file.name).toBe("neuraloc-memory-vulkan-512x512.json");
+    expect(decodeURIComponent(file.url.split(",")[1])).toBe(file.text);
+    expect(JSON.parse(file.text)).toEqual({
+      kind: "image-memory", schemaVersion: 1, backend: "vulkan", width: 512, height: 512, steps: 9,
+      estimatedRamBytes: 8 * gib, cliPeakWorkingSetBytes: 5 * gib, ramAtLaunch, vramEstimate, deviceWideVram: vram,
+    });
+    expect(imageExport(record).settingsUrl).not.toContain("ramAtLaunch");
+  });
+
+  it("keeps unavailable readings explicit and offers no file for history without memory", () => {
+    const params: ImageParameters = {
+      modelId: "id", modelName: "file", packageId: "runtime", sampler: "euler", backend: "cpu",
+      width: 256, height: 512, steps: 4, cfgScale: 7, seed: 0,
+    };
+    expect(memoryExport(params)).toBeNull();
+    const memory = { estimatedRamBytes: 5 * 2 ** 30, peakWorkingSetBytes: null };
+    const file = memoryExport({ ...params, memory })!;
+    expect(file.name).toBe("neuraloc-memory-cpu-256x512.json");
+    expect(JSON.parse(file.text)).toMatchObject({
+      ramAtLaunch: null, cliPeakWorkingSetBytes: null, vramEstimate: null, deviceWideVram: null,
+    });
   });
 
   it("requests a page and resolves both PNG sizes by the same job ID", async () => {

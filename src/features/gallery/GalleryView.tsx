@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileJson, ImageOff, ImagePlus, Images, LoaderCircle, RefreshCw, SlidersHorizontal, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChartBar, ChevronLeft, ChevronRight, Download, FileJson, ImageOff, ImagePlus, Images, LoaderCircle, RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import type { ImageOutput, ImagePage } from "../../types/domain";
 import { formatMemory } from "../../utils/format";
 import { ImagePreview } from "../images/ImagePreview";
 import { VramHistory } from "../images/ImageVram";
-import { imageExport } from "./export";
+import { imageExport, memoryExport } from "./export";
+import { MemoryReport } from "./MemoryReport";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -26,9 +27,11 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
   const reuse = useAppStore((state) => state.reuseImageSettings);
   const [index, setIndex] = useState(initial);
   const [png, setPng] = useState<string>();
+  const [reviewing, setReviewing] = useState(false);
   const item = items[index];
   const p = item.parameters;
   const files = p && imageExport(p);
+  const report = reviewing && p ? memoryExport(p) : null;
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -49,6 +52,7 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
     if (next < 0 || next >= items.length) return;
     // The full preview owns its URL. Drop the link as soon as that image changes.
     setPng(undefined);
+    setReviewing(false);
     setIndex(next);
   }
 
@@ -60,24 +64,33 @@ function ImageDetails({ items, initial, onClose }: { items: ImageOutput[]; initi
       }
     }}>
     <header>
-      <h2 id="image-detail-title" ref={title} tabIndex={-1}>Image details</h2>
+      <h2 id="image-detail-title" ref={title} tabIndex={-1}>{report ? "Memory report" : "Image details"}</h2>
       {files && <div className="gallery-exports">
-        <a className="secondary-button" download={files.pngName} href={png} aria-disabled={!png}
-          title={png ? "Download the full-size image without embedded metadata" : "A full-size preview is required"}>
-          <Download size={15} aria-hidden /> Save PNG
-        </a>
-        <a className="secondary-button" download={files.settingsName} href={files.settingsUrl}
-          title="Download the model name, runtime and generation settings without prompts or file paths">
-          <FileJson size={15} aria-hidden /> Settings JSON
-        </a>
+        {p?.memory && <button className="secondary-button" type="button" aria-expanded={!!report}
+          onClick={() => setReviewing(!reviewing)}>
+          {report ? <><ArrowLeft size={15} aria-hidden /> Back to image</> : <><ChartBar size={15} aria-hidden /> Memory report</>}
+        </button>}
+        {report ? <a className="secondary-button" download={report.name} href={report.url}>
+          <Download size={15} aria-hidden /> Save memory JSON
+        </a> : <>
+          <a className="secondary-button" download={files.pngName} href={png} aria-disabled={!png}
+            title={png ? "Download the full-size image without embedded metadata" : "A full-size preview is required"}>
+            <Download size={15} aria-hidden /> Save PNG
+          </a>
+          <a className="secondary-button" download={files.settingsName} href={files.settingsUrl}
+            title="Download the model name, runtime and generation settings without prompts or file paths">
+            <FileJson size={15} aria-hidden /> Settings JSON
+          </a>
+        </>}
       </div>}
       <span aria-live="polite">{index + 1} of {items.length}</span>
       <button className="icon-button" type="button" aria-label="Previous image" title="Previous image (←)" disabled={index === 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
       <button className="icon-button" type="button" aria-label="Next image" title="Next image (→)" disabled={index === items.length - 1} onClick={() => move(1)}><ChevronRight size={16} /></button>
       <button className="icon-button" type="button" aria-label="Close image details" title="Close (Esc)" onClick={onClose}><X size={16} /></button>
     </header>
-    <div className="gallery-viewer"><Preview item={item} onReady={setPng} /></div>
-    <section key={item.id} className="gallery-info">
+    {report && p && <MemoryReport parameters={p} json={report.text} />}
+    <div className="gallery-viewer" hidden={!!report}><Preview item={item} onReady={setPng} /></div>
+    <section key={item.id} className="gallery-info" hidden={!!report}>
       <time dateTime={item.createdAt}>{savedAt(item.createdAt)}</time>
       {p ? <>
         <h3>{p.modelName}</h3>
