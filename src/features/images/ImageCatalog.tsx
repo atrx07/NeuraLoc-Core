@@ -6,11 +6,13 @@ import type { ImageCatalogSnapshot, ImageCheckpoint, ModelDownload } from "../..
 import { formatDownloadSize, formatMemory } from "../../utils/format";
 import { catalogMatch } from "../models/catalog";
 import { DownloadRow } from "../models/DownloadRow";
+import type { ImageTarget } from "./ImageDevicePicker";
+import { VramEstimate } from "./VramEstimate";
 
-type CatalogSource = { models: ImageCheckpoint[]; historyJob?: never }
-  | { historyJob: ModelDownload; models?: never };
+type CatalogSource = { models: ImageCheckpoint[]; target: ImageTarget; historyJob?: never }
+  | { historyJob: ModelDownload; models?: never; target?: never };
 
-export function ImageCatalog({ models, historyJob }: CatalogSource) {
+export function ImageCatalog({ models, historyJob, target }: CatalogSource) {
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [data, setData] = useState<{
@@ -49,13 +51,13 @@ export function ImageCatalog({ models, historyJob }: CatalogSource) {
   return <>
     {!history && requestError && <div className="error-banner" role="alert">{requestError}</div>}
     <ImageOffer snapshot={data.snapshot} models={models ?? data.library} job={job}
-      history={history} online={data.online} onRefresh={retry} />
+      history={history} target={target} online={data.online} onRefresh={retry} />
   </>;
 }
 
-export function ImageOffer({ snapshot, models, job, history, online, onRefresh }: {
+export function ImageOffer({ snapshot, models, job, history, target, online, onRefresh }: {
   snapshot: ImageCatalogSnapshot; models: ImageCheckpoint[]; job?: ModelDownload;
-  history: boolean; online: boolean; onRefresh: () => void;
+  history: boolean; target?: ImageTarget; online: boolean; onRefresh: () => void;
 }) {
   const { entry, estimate, side, demo } = snapshot;
   const match = catalogMatch(entry, models);
@@ -92,6 +94,8 @@ export function ImageOffer({ snapshot, models, job, history, online, onRefresh }
             <RefreshCw size={15} />
           </button>}
         </div>}
+        {!history && target?.device && target.ready && estimate?.vramEstimate &&
+          <VramEstimate estimate={estimate.vramEstimate} freeBytes={target.reading?.freeBytes} at="detection" />}
         <details>
           <summary>Source, license and checksum</summary>
           <dl className="catalog-detail">

@@ -7,7 +7,18 @@ afterEach(() => vi.unstubAllGlobals());
 describe("image runtimes", () => {
   it("keeps detected memory out of the device sent for preflight and launch", () => {
     const gpu = { index: 1, name: "GPU", vram: { totalBytes: 4096, freeBytes: 2048 } };
-    expect(refreshedTarget(gpu, [gpu])).toEqual({ device: { index: 1, name: "GPU" }, ready: true });
+    expect(refreshedTarget(gpu, [gpu])).toEqual({
+      device: { index: 1, name: "GPU" }, ready: true, reading: gpu.vram,
+    });
+  });
+
+  it("replaces the VRAM reading only from the matching device and drops stale values", () => {
+    const device = { index: 2, name: "A", vram: { totalBytes: 8192, freeBytes: 4096 } };
+    const current = { ...device, vram: { totalBytes: 8192, freeBytes: 0 } };
+    expect(refreshedTarget(device, [current]).reading).toEqual(current.vram);
+    expect(refreshedTarget(device, [{ index: 2, name: "A" }]).reading).toBeUndefined();
+    expect(refreshedTarget(device, [{ ...device, name: "B" }]).reading).toBeUndefined();
+    expect(refreshedTarget(null, [current]).reading).toBeUndefined();
   });
 
   it("keeps CPU until the user chooses a GPU, including when detection fails", () => {

@@ -8,12 +8,14 @@ import { VramSnapshot } from "./ImageVram";
 export interface ImageTarget {
   device: VulkanDevice | null;
   ready: boolean;
+  reading?: DetectedVulkanDevice["vram"];
 }
 
-export function refreshedTarget(device: VulkanDevice | null, devices: VulkanDevice[]): ImageTarget {
-  const ready = !device || devices.some((d) => d.index === device.index && d.name === device.name);
+export function refreshedTarget(device: VulkanDevice | null, devices: DetectedVulkanDevice[]): ImageTarget {
+  if (!device) return { device: null, ready: true };
+  const current = devices.find((d) => d.index === device.index && d.name === device.name);
   // Discovery can include telemetry. Only the selected identity belongs in a request.
-  return { device: device && { index: device.index, name: device.name }, ready };
+  return { device: { index: device.index, name: device.name }, ready: !!current, reading: current?.vram };
 }
 
 export function ImageDevicePicker({ target, onChange, running }: {
@@ -59,13 +61,13 @@ export function ImageDevicePicker({ target, onChange, running }: {
 
   if (running) return null;
   const unavailable = device && !ready;
-  const vram = device && ready ? devices.find((d) => d.index === device.index && d.name === device.name)?.vram : undefined;
+  const vram = device && ready && target.reading;
   const warning = error || (unavailable && !probing ? "The selected GPU changed. Choose a device to continue." : "");
   let hint = "CPU is the default. Detect GPUs with the experimental Vulkan runtime.";
   if (probing) hint = "Verifying the Vulkan runtime…";
   else if (device) hint = vram
-    ? "Experimental Vulkan · Check RAM covers system memory only. GPU memory needs vary by checkpoint."
-    : "Experimental Vulkan · VRAM reading unavailable. Check RAM covers system memory only.";
+    ? "Experimental Vulkan · Refresh devices for a new VRAM reading. GPU estimates are advisory."
+    : "Experimental Vulkan · Free VRAM unavailable. Check RAM still estimates GPU memory needs.";
   else if (devices.length) hint = `${devices.length} Vulkan ${devices.length === 1 ? "device" : "devices"} detected. Select a GPU to use experimental Vulkan.`;
   return <div className="image-device">
     <label htmlFor="image-device">Compute device</label>

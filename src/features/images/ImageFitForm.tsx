@@ -5,6 +5,7 @@ import { bridge } from "../../services/bridge";
 import type { ImageCheckpoint, ImageParameters, ImagePreflight } from "../../types/domain";
 import { formatMemory } from "../../utils/format";
 import type { ImageTarget } from "./ImageDevicePicker";
+import { VramEstimate } from "./VramEstimate";
 
 const fitLabels = {
   excellent: "Excellent RAM headroom",
@@ -85,7 +86,7 @@ export function ImageFitForm({ model, preset, target }: {
     {report && <div className="image-fit-result" role="status">
       <strong className={report.fit}>{fitLabels[report.fit]}</strong>
       <span>{formatMemory(report.estimatedRamBytes)} estimated / {formatMemory(report.usableRamBytes)} usable</span>
-      <span>Low confidence · 1 image{target.device && " · VRAM unchecked"}</span>
+      <span>Low confidence · 1 image</span>
       <button className="primary-button" type="submit" value="generate" disabled={running || checking || report.fit === "not_recommended"}>
         <ImagePlus size={16} /> Generate image
       </button>
@@ -96,6 +97,8 @@ export function ImageFitForm({ model, preset, target }: {
         <div><dt>Available RAM</dt><dd>{formatMemory(report.availableRamBytes)}</dd></div>
         <div><dt>System reserve</dt><dd>{formatMemory(report.reservedRamBytes)}</dd></div>
       </dl>
+      {target.device && report.vramEstimate &&
+        <VramEstimate estimate={report.vramEstimate} freeBytes={target.reading?.freeBytes} at="detection" />}
     </div>}
   </form>;
 }

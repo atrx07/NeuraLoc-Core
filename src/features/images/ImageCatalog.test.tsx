@@ -10,6 +10,7 @@ afterEach(() => vi.unstubAllGlobals());
 const gib = 2 ** 30;
 const estimate: ImagePreflight = {
   fit: "not_recommended", confidence: "low", weightBytes: 6 * gib,
+  vramEstimate: { storedTotalBytes: 4 * gib, fp32TotalBytes: 6 * gib, reserveBytes: gib },
   activationBytes: gib, workspaceBytes: gib, estimatedRamBytes: 8 * gib,
   reservedRamBytes: 2 * gib, availableRamBytes: 7 * gib, usableRamBytes: 5 * gib,
 };
@@ -27,6 +28,17 @@ function render(props: Partial<Parameters<typeof ImageOffer>[0]> = {}) {
 }
 
 describe("image checkpoint catalog", () => {
+  it("only compares GPU budgets for a currently selected Vulkan device in Images", () => {
+    const target = { ready: true, device: { index: 1, name: "GPU" }, reading: { totalBytes: 8 * gib, freeBytes: 6 * gib } };
+    const html = render({ target });
+    expect(html).toContain("Budget at detection");
+    expect(html).toContain("5.00 GiB");
+    expect(html).toContain("The FP32 estimate exceeds the budget.");
+    expect(render({ target: { ...target, ready: false } })).not.toContain("Vulkan VRAM estimates");
+    expect(render({ target: { ready: true, device: null } })).not.toContain("Vulkan VRAM estimates");
+    expect(render({ target, history: true })).not.toContain("Vulkan VRAM estimates");
+  });
+
   it("shows signed metadata and the RAM shortfall offline without offering a transfer", () => {
     const html = render();
     for (const detail of [entry.name, "Signed catalog", entry.license, entry.licenseUrl, entry.sha256,

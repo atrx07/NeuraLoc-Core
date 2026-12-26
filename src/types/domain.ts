@@ -106,9 +106,16 @@ export interface ImageVram {
   samples: number;
 }
 
+export interface ImageVramEstimate {
+  storedTotalBytes: number;
+  fp32TotalBytes: number;
+  reserveBytes: number;
+}
+
 export interface ImageMemory {
   estimatedRamBytes: number;
   peakWorkingSetBytes: number | null;
+  vramEstimate?: ImageVramEstimate;
   vram?: ImageVram;
 }
 
@@ -164,6 +171,7 @@ export interface ImagePage {
 export interface ImagePreflight {
   fit: ModelFitLabel;
   confidence: "low";
+  vramEstimate?: ImageVramEstimate;
   weightBytes: number;
   activationBytes: number;
   workspaceBytes: number;

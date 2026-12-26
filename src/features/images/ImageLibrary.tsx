@@ -97,7 +97,7 @@ export function ImageLibrary() {
       <button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X size={15} /></button>
     </div>}
     {busy === "loading" ? <div className="loading-state"><LoaderCircle size={16} className="spin" /> Reading library...</div>
-      : <ImageCatalog models={models} />}
+      : <ImageCatalog models={models} target={target} />}
     {busy !== "loading" && (!models.length ? <p className="image-library-hint">
       You can also import a trusted local checkpoint in place. Install the CPU or Vulkan runtime in Model Manager to generate images.
     </p> : <>
