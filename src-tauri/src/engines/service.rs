@@ -128,11 +128,11 @@ impl EngineRuntimeService {
         })
     }
 
-    pub async fn reserve_image_cpu(&self) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
+    pub async fn reserve_image(&self) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
         let guard = self
             .operation
             .try_lock()
-            .map_err(|_| AppError::Engine("The CPU runtime is busy.".into()))?;
+            .map_err(|_| AppError::Engine("Another runtime operation is in progress.".into()))?;
         if self.has_active_session().await {
             return Err(AppError::Engine(
                 "Stop the loaded chat model before generating an image.".into(),

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{fit::cpu_reserve, image::Inspection, types::FitConfidence};
 use crate::{
+    engine_packages::{ImageBackend, VulkanDevice},
     errors::{AppError, AppResult},
     hardware::MemoryInfo,
     scheduler::resource_policy::{FitLabel, ResourceEstimate, ResourcePolicy},
@@ -13,6 +14,7 @@ const GIB: u64 = 1 << 30;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageRequest {
     pub model_id: String,
+    pub vulkan_device: Option<VulkanDevice>,
     pub prompt: String,
     pub negative_prompt: String,
     pub width: u32,
@@ -37,10 +39,25 @@ pub struct ImagePreflight {
 }
 
 impl ImageRequest {
+    pub(crate) fn backend(&self) -> ImageBackend {
+        if self.vulkan_device.is_some() {
+            ImageBackend::Vulkan
+        } else {
+            ImageBackend::Cpu
+        }
+    }
+
     pub(crate) fn validate(&self) -> AppResult<()> {
         let invalid = |s: &str| AppError::InvalidSetting(s.into());
         if self.model_id.len() != 36 || uuid::Uuid::parse_str(&self.model_id).is_err() {
             return Err(invalid("Select an indexed image checkpoint."));
+        }
+        if self
+            .vulkan_device
+            .as_ref()
+            .is_some_and(|device| !VulkanDevice::valid_name(&device.name))
+        {
+            return Err(invalid("Choose a detected Vulkan device."));
         }
         if self.prompt.trim().is_empty() {
             return Err(invalid("Enter a prompt."));
@@ -178,6 +195,14 @@ mod tests {
             ("output", json!("C:/x.png")),
             ("batch", json!(2)),
             ("backend", json!("cuda")),
+            (
+                "vulkanDevice",
+                json!({"index":0,"name":"GPU","backend":"cpu"}),
+            ),
+            ("vulkanDevice", json!({"index":256,"name":"GPU"})),
+            ("vulkanDevice", json!({"index":0,"name":"GPU\n--model"})),
+            ("vulkanDevice", json!({"index":0,"name":"x".repeat(257)})),
+            ("vulkanDevice", json!({"index":0,"name":""})),
         ] {
             let mut value = input();
             value[field] = bad;

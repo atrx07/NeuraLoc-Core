@@ -4,7 +4,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ImageMemory, ImageRequest, SD_CPU_PACKAGE_ID};
+use super::{ImageBackend, ImageMemory, ImageRequest, VulkanDevice};
 use crate::{
     errors::{AppError, AppResult},
     models::validate_image_parameters,
@@ -26,7 +26,9 @@ pub struct ImageParameters {
     seed: u32,
     cfg_scale: f64,
     sampler: String,
-    backend: String,
+    pub(super) backend: ImageBackend,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) vulkan_device: Option<VulkanDevice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) memory: Option<ImageMemory>,
 }
@@ -41,14 +43,15 @@ impl ImageParameters {
         Self {
             model_id: request.model_id.clone(),
             model_name,
-            package_id: SD_CPU_PACKAGE_ID.into(),
+            package_id: request.backend().package_id().into(),
             width: request.width,
             height: request.height,
             steps: request.steps,
             seed,
             cfg_scale: request.cfg_scale,
             sampler: "euler".into(),
-            backend: "cpu".into(),
+            backend: request.backend(),
+            vulkan_device: request.vulkan_device.clone(),
             memory,
         }
     }
@@ -56,6 +59,11 @@ impl ImageParameters {
     fn valid(&self) -> bool {
         Uuid::parse_str(&self.model_id).is_ok()
             && !self.model_name.is_empty()
+            && match (&self.backend, &self.vulkan_device) {
+                (ImageBackend::Cpu, None) => true,
+                (ImageBackend::Vulkan, Some(device)) => VulkanDevice::valid_name(&device.name),
+                _ => false,
+            }
             && validate_image_parameters(
                 self.width,
                 self.height,

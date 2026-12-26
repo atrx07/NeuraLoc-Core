@@ -9,7 +9,8 @@ use crate::{
 
 use super::{EnginePackageManifest, InstalledPackageFile, SD_CPU_PACKAGE_ID, SD_VULKAN_PACKAGE_ID};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ImageBackend {
     Cpu,
     Vulkan,
@@ -37,6 +38,15 @@ impl ImageBackend {
 pub struct VulkanDevice {
     pub index: u8,
     pub name: String,
+}
+
+impl VulkanDevice {
+    pub fn valid_name(name: &str) -> bool {
+        !name.is_empty()
+            && name == name.trim()
+            && name.len() <= 256
+            && !name.chars().any(char::is_control)
+    }
 }
 
 // SHA-256 of sorted "relative-path sha256\n" entries from the pinned Windows ZIP.
@@ -159,7 +169,7 @@ fn validate_devices(lines: &[String], backend: ImageBackend) -> AppResult<Vec<Vu
             continue;
         };
         let name = name.trim();
-        if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+        if !VulkanDevice::valid_name(name) {
             continue;
         }
         if key == "CPU" {

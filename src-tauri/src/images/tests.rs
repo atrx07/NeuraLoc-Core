@@ -17,6 +17,7 @@ impl Drop for Directory {
 fn request() -> ImageRequest {
     ImageRequest {
         model_id: Uuid::new_v4().to_string(),
+        vulkan_device: None,
         prompt: "private-text --output elsewhere".into(),
         negative_prompt: "low quality".into(),
         seed: Some(0),
@@ -38,10 +39,29 @@ fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires NEURALOC_TEST_SD1 and NEURALOC_SD_CPU_ZIP, runs real CPU inference"]
 async fn generates_and_cancels_local_sd1() {
+    exercise_sd1(None).await;
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "requires NEURALOC_TEST_SD1, NEURALOC_SD_VULKAN_ZIP and NEURALOC_TEST_VULKAN_INDEX"]
+async fn generates_and_cancels_local_sd1_vulkan() {
+    let index = std::env::var("NEURALOC_TEST_VULKAN_INDEX")
+        .unwrap()
+        .parse::<u8>()
+        .unwrap();
+    exercise_sd1(Some(index)).await;
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+async fn exercise_sd1(index: Option<u8>) {
     let checkpoint = std::env::var("NEURALOC_TEST_SD1")
         .expect("Set NEURALOC_TEST_SD1 to a trusted SD 1.x .safetensors file");
-    let archive = std::env::var("NEURALOC_SD_CPU_ZIP")
-        .expect("Set NEURALOC_SD_CPU_ZIP to the pinned CPU archive");
+    let (backend, variable) = match index {
+        None => (ImageBackend::Cpu, "NEURALOC_SD_CPU_ZIP"),
+        Some(_) => (ImageBackend::Vulkan, "NEURALOC_SD_VULKAN_ZIP"),
+    };
+    let archive = std::env::var(variable).expect("Set the matching image runtime archive");
     let dir = Directory::new();
     let app = AppState::new(&dir.0).unwrap();
     let model_id = app.models.import_image(&checkpoint).unwrap();
@@ -50,12 +70,25 @@ async fn generates_and_cancels_local_sd1() {
     app.processes
         .run_test_with_cleanup(async move {
             jobs.packages
-                .install_offline(SD_CPU_PACKAGE_ID, &archive)
+                .install_offline(backend.package_id(), &archive)
                 .await
                 .unwrap();
+            let selected = if let Some(index) = index {
+                let runtime = jobs.packages.acquire_image(backend).await.unwrap();
+                Some(
+                    runtime
+                        .devices
+                        .into_iter()
+                        .find(|d| d.index == index)
+                        .expect("Vulkan index not found"),
+                )
+            } else {
+                None
+            };
             for cancel in [false, true] {
                 let input = ImageRequest {
                     model_id: model_id.clone(),
+                    vulkan_device: selected.clone(),
                     prompt: "A red ceramic cup on a white table".into(),
                     negative_prompt: String::new(),
                     seed: Some(42),
@@ -87,6 +120,7 @@ async fn generates_and_cancels_local_sd1() {
                 .await
                 .expect("image job did not finish");
                 assert_eq!(status.id, id);
+                assert_eq!(status.vulkan_device, selected);
                 assert!(status.error.is_none(), "{:?}", status.error);
                 let memory = status.memory.unwrap();
                 assert_eq!(preflight.estimated_ram_bytes, memory.estimated_ram_bytes);
@@ -111,13 +145,16 @@ async fn generates_and_cancels_local_sd1() {
                 assert_eq!(jobs.list(0).unwrap().total, 1);
                 assert_eq!(jobs.processes.active_count().await, 0);
             }
-            jobs.packages.uninstall(SD_CPU_PACKAGE_ID).await.unwrap();
+            jobs.packages.uninstall(backend.package_id()).await.unwrap();
         })
         .await;
     drop(app);
     let reopened = AppState::new(&dir.0).unwrap();
     let page = reopened.images.list(0).unwrap();
-    let memory = page.items[0].parameters.as_ref().unwrap().memory.unwrap();
+    let saved = page.items[0].parameters.as_ref().unwrap();
+    assert_eq!(saved.backend, backend);
+    assert_eq!(saved.vulkan_device.as_ref().map(|d| d.index), index);
+    let memory = saved.memory.unwrap();
     assert!(memory.estimated_ram_bytes > 0 && memory.peak_working_set_bytes.is_some());
     let id = Uuid::parse_str(&page.items[0].id).unwrap();
     assert!(reopened.images.preview(id, true).is_ok());
@@ -125,6 +162,136 @@ async fn generates_and_cancels_local_sd1() {
         fs::read_dir(dir.0.join("outputs/images")).unwrap().count(),
         1
     );
+}
+
+#[test]
+fn vulkan_requires_the_selected_index_and_name_and_never_passes_display_text() {
+    let selected = VulkanDevice {
+        index: 1,
+        name: "Example GPU --output fake.png".into(),
+    };
+    let other = VulkanDevice {
+        index: 0,
+        name: "Other".into(),
+    };
+    assert!(route_arguments(Some(&selected), &[]).is_err());
+    assert!(route_arguments(
+        Some(&selected),
+        &[VulkanDevice {
+            index: 1,
+            ..other.clone()
+        }]
+    )
+    .is_err());
+    assert!(route_arguments(
+        Some(&selected),
+        &[VulkanDevice {
+            index: 0,
+            ..selected.clone()
+        }]
+    )
+    .is_err());
+    let devices = [other, selected.clone()];
+    let route = route_arguments(Some(&selected), &devices).unwrap();
+    assert_eq!(
+        route,
+        [
+            "--backend",
+            "vulkan1",
+            "--auto-fit",
+            "off",
+            "--max-vram",
+            "-1"
+        ]
+    );
+    assert_eq!(
+        route_arguments(None, &devices).unwrap(),
+        ["--backend", "cpu"]
+    );
+    let mut input = request();
+    input.vulkan_device = Some(selected);
+    let args = arguments(&input, Path::new("test.safetensors"), 0, route).unwrap();
+    assert!(!args.join(" ").contains("fake.png"));
+    assert_eq!(args.iter().filter(|s| s.as_str() == "--backend").count(), 1);
+}
+
+#[test]
+fn saves_vulkan_device_and_package_with_the_matching_job() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let mut input = request();
+    input.vulkan_device = Some(VulkanDevice {
+        index: 1,
+        name: "Example GPU".into(),
+    });
+    let started = app.images.begin(&input).unwrap();
+    assert_eq!(started.vulkan_device, input.vulkan_device);
+    let stage = output::Stage::new(&dir.0, started.id).unwrap();
+    fs::write(stage.directory.join("result.png"), output::fixture()).unwrap();
+    let params = repository::ImageParameters::new(&input, "Fixture".into(), 0, None);
+    app.images.finish(stage.publish(&app.database, &params));
+    let page = serde_json::to_value(app.images.list(0).unwrap()).unwrap();
+    let p = &page["items"][0]["parameters"];
+    assert_eq!(p["backend"], "vulkan");
+    assert_eq!(p["packageId"], ImageBackend::Vulkan.package_id());
+    assert_eq!(p["vulkanDevice"]["index"], 1);
+    assert_eq!(p["vulkanDevice"]["name"], "Example GPU");
+    assert!(!page.to_string().contains("private-text"));
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "requires Vulkan and the pinned NEURALOC_SD_VULKAN_ZIP"]
+async fn probes_vulkan_arguments_and_rejects_a_stale_device_before_model_access() {
+    let dir = Directory::new();
+    let app = AppState::new(&dir.0).unwrap();
+    let backend = ImageBackend::Vulkan;
+    let archive = std::env::var("NEURALOC_SD_VULKAN_ZIP").unwrap();
+    app.engine_packages
+        .install_offline(backend.package_id(), &archive)
+        .await
+        .unwrap();
+    let runtime = app.engine_packages.acquire_image(backend).await.unwrap();
+    for device in &runtime.devices {
+        let mut args = route_arguments(Some(device), &runtime.devices).unwrap();
+        args.push("--list-devices".into());
+        let lines = app
+            .processes
+            .run_owned_probe(
+                "Image route probe",
+                &runtime.executable,
+                &args,
+                Default::default(),
+                Duration::from_secs(15),
+            )
+            .await
+            .unwrap();
+        assert!(lines.contains(&format!("[stdout] Vulkan{}\t{}", device.index, device.name)));
+    }
+    let mut stale = runtime.devices[0].clone();
+    stale.name.push_str(" (removed)");
+    drop(runtime);
+    let mut input = request();
+    input.vulkan_device = Some(stale);
+    let status = app.images.begin(&input).unwrap();
+    let error = app.images.run(status, input).await.unwrap_err();
+    assert!(
+        error.to_string().contains("Vulkan device changed"),
+        "{error}"
+    );
+    app.images.finish(Err(error));
+    assert_eq!(app.images.list(0).unwrap().total, 0);
+    assert_eq!(app.processes.active_count().await, 0);
+    assert!(!app
+        .processes
+        .summaries()
+        .await
+        .iter()
+        .any(|s| s.label == "Image generation"));
+    app.engine_packages
+        .uninstall(backend.package_id())
+        .await
+        .unwrap();
 }
 
 #[test]
@@ -456,11 +623,17 @@ async fn owns_child_checks_output_and_stops_exact_jobs() {
     app.processes
         .run_test_with_cleanup(async move {
             let request = request();
-            let args = arguments(&request, Path::new("checkpoint.safetensors"), 0).unwrap();
+            let args = arguments(
+                &request,
+                Path::new("checkpoint.safetensors"),
+                0,
+                route_arguments(None, &[]).unwrap(),
+            )
+            .unwrap();
             assert!(!args.join(" ").contains("private-text"));
             assert!(args.windows(2).any(|pair| pair == ["--backend", "cpu"]));
-            let cpu = jobs.engines.reserve_image_cpu().await.unwrap();
-            assert!(jobs.engines.reserve_image_cpu().await.is_err());
+            let cpu = jobs.engines.reserve_image().await.unwrap();
+            assert!(jobs.engines.reserve_image().await.is_err());
             drop(cpu);
             for mode in ["success", "cancel", "timeout"] {
                 let status = jobs.begin(&request).unwrap();

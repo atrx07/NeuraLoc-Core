@@ -74,9 +74,10 @@ On a Windows x64 machine with Vulkan drivers, test both ZIPs in temporary instal
 $env:NEURALOC_SD_CPU_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-cpu-x64.zip"
 $env:NEURALOC_SD_VULKAN_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-vulkan-x64.zip"
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib engine_packages::service::tests::verifies_official_ -- --ignored --nocapture --test-threads=1
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::probes_vulkan_arguments -- --ignored --nocapture
 ```
 
-The Vulkan test checks an indexed device list, package locking, altered files, edited inventory, uninstall and child cleanup. A CPU-only result fails Vulkan verification.
+The Vulkan tests check indexed devices, package locking, altered files, edited inventory, uninstall and child cleanup. A CPU-only result fails Vulkan verification. The second command exercises the CLI options with `--list-devices` on each detected index and simulates a device change before model access.
 
 ### Local SD 1.x acceptance test
 
@@ -86,6 +87,13 @@ On Windows x64, set both environment variables to existing files. Use a trusted 
 $env:NEURALOC_SD_CPU_ZIP="C:\path\to\sd-master-9c4cbc6-bin-win-cpu-x64.zip"
 $env:NEURALOC_TEST_SD1="C:\path\to\sd1.safetensors"
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1 -- --ignored --exact --nocapture
+```
+
+For the experimental Vulkan route, keep `NEURALOC_TEST_SD1` set and use the Vulkan ZIP above. Replace the example index with one reported by **Detect Vulkan** in Images.
+
+```powershell
+$env:NEURALOC_TEST_VULKAN_INDEX="0"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib images::tests::generates_and_cancels_local_sd1_vulkan -- --ignored --exact --nocapture
 ```
 
 The test runs the README request through the normal memory gate, checks the final 8/8 sampling report and the saved PNG, cancels a second job after its CLI starts and reopens Gallery. It prints the launch estimate and the CLI peak working set reported by Windows, then verifies the saved readings after restart. The test removes its temporary output and checks that no owned child is left running.

@@ -15,7 +15,7 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    engine_packages::{EnginePackageService, ImageBackend, SD_CPU_PACKAGE_ID},
+    engine_packages::{EnginePackageService, ImageBackend, VulkanDevice},
     engines::EngineRuntimeService,
     errors::{AppError, AppResult},
     models::{ImageRequest, ModelService},
@@ -56,6 +56,7 @@ struct ImageMemory {
 pub struct ImageStatus {
     id: Uuid,
     model_id: String,
+    vulkan_device: Option<VulkanDevice>,
     phase: Phase,
     elapsed_seconds: u64,
     sampling: Option<progress::Sampling>,
@@ -177,6 +178,7 @@ impl ImageJobs {
         let status = ImageStatus {
             id: Uuid::new_v4(),
             model_id: request.model_id.clone(),
+            vulkan_device: request.vulkan_device.clone(),
             phase: Phase::Preparing,
             elapsed_seconds: 0,
             sampling: None,
@@ -253,9 +255,10 @@ impl ImageJobs {
         status: ImageStatus,
         request: ImageRequest,
     ) -> AppResult<String> {
-        let _cpu = self.engines.reserve_image_cpu().await?;
-        let runtime = self.packages.acquire_image(ImageBackend::Cpu).await?;
+        let _reservation = self.engines.reserve_image().await?;
+        let runtime = self.packages.acquire_image(request.backend()).await?;
         self.advance(Phase::Preparing)?;
+        let route = route_arguments(request.vulkan_device.as_ref(), &runtime.devices)?;
         let models = Arc::clone(&self.models);
         let (request, (file, estimate)) = tokio::task::spawn_blocking(move || {
             models
@@ -264,7 +267,7 @@ impl ImageJobs {
         })
         .await
         .map_err(|_| AppError::Operation("Image admission stopped.".into()))??;
-        let args = arguments(&request, &file.canonical_path, status.seed)?;
+        let args = arguments(&request, &file.canonical_path, status.seed, route)?;
         let stage = output::Stage::new(&self.data, status.id)?;
         stage.prompts(&request.prompt, &request.negative_prompt)?;
         self.advance(Phase::Running)?;
@@ -336,7 +339,7 @@ impl ImageJobs {
                     return Ok(memory);
                 }
                 return Err(AppError::Engine(format!(
-                    "Image runtime stopped (exit {:?}). Check the checkpoint and available RAM.",
+                    "Image runtime stopped (exit {:?}). Check the checkpoint and available memory.",
                     summary.exit_code
                 )));
             }
@@ -345,16 +348,44 @@ impl ImageJobs {
     }
 }
 
-fn arguments(request: &ImageRequest, model: &Path, seed: u32) -> AppResult<Vec<String>> {
+fn route_arguments(
+    selected: Option<&VulkanDevice>,
+    devices: &[VulkanDevice],
+) -> AppResult<Vec<String>> {
+    let Some(selected) = selected else {
+        return Ok(vec!["--backend".into(), "cpu".into()]);
+    };
+    // Index order can change after a driver update. The name is only compared,
+    // never passed to the CLI. Do not substitute a different GPU or CPU.
+    if !devices.contains(selected) {
+        return Err(AppError::Engine(
+            "The selected Vulkan device changed. Detect devices again and choose a GPU.".into(),
+        ));
+    }
+    Ok(vec![
+        "--backend".into(),
+        format!("vulkan{}", selected.index),
+        "--auto-fit".into(),
+        "off".into(),
+        // The pinned CLI interprets a negative GiB budget as a free VRAM reserve.
+        "--max-vram".into(),
+        "-1".into(),
+    ])
+}
+
+fn arguments(
+    request: &ImageRequest,
+    model: &Path,
+    seed: u32,
+    mut args: Vec<String>,
+) -> AppResult<Vec<String>> {
     let model = model
         .to_str()
         .ok_or_else(|| AppError::InvalidPath("Invalid checkpoint path.".into()))?;
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
-    Ok(vec![
+    args.extend([
         "--model".into(),
         model.into(),
-        "--backend".into(),
-        "cpu".into(),
         "--threads".into(),
         threads.to_string(),
         "--sampling-method".into(),
@@ -375,5 +406,6 @@ fn arguments(request: &ImageRequest, model: &Path, seed: u32) -> AppResult<Vec<S
         seed.to_string(),
         "--output".into(),
         "result.png".into(),
-    ])
+    ]);
+    Ok(args)
 }

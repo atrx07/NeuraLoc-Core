@@ -311,7 +311,8 @@ Commands are versioned at the Rust type level. Breaking payload changes create a
 | `update_settings` | typed patch | validated settings |
 | `list_models` | none | language model summaries only |
 | `list_image_checkpoints` | none | image checkpoint summaries |
-| `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` CPU fit and RAM components only |
+| `list_image_vulkan_devices` | none | indexed Vulkan devices from the verified image CLI |
+| `preflight_image` | `ImageRequest` with an indexed model ID | `ImagePreflight` system RAM estimate for either runtime |
 | `start_image_generation` | `ImageRequest` | initial image job status with generated UUID and resolved seed |
 | `get_image_job` | none | latest status with stage, elapsed seconds, optional sampling progress and memory readings, or null |
 | `cancel_image_generation` | job UUID | whether cancellation was accepted |
@@ -377,19 +378,21 @@ Streaming events include a job ID and monotonically increasing sequence. The UI 
 
 ## Image runtime verification
 
-The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. The CLI must declare the required flags, including `--prompt-file` and `--negative-prompt-file`, and list a CPU device. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
+The package service shares the application ProcessManager. Image installation and explicit verification rehash the installed files, compare the sorted inventory to a compiled fingerprint and run only `sd-cli.exe --help` and `--list-devices` with 15-second timeouts. The help banner supplies the exact commit. The CLI must declare the required flags, including `--prompt-file` and `--negative-prompt-file`, and list a CPU device. The Vulkan package must also report at least one Vulkan device with a unique index. Image package operations exclude each other. This check does not load a model, start a server or enable generation. Chat selects its runtime independently by package ID.
 
 ## Image request preflight
 
-The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits. Preflight is independent of package installation and grants no right to launch; the execution path rechecks the runtime, file and memory immediately before spawning.
+The model service validates a single-image request, resolves its ID in the image library, rereads the bounded header and compares the file identity, canonical path, size, timestamp, family and tensor count to the ready record. It does not update the record or read weight data. Rust samples live RAM after inspection and applies the shared CPU reserve and resource policy. The UI clears its report on edits and device changes. Preflight works without an installed runtime. Each launch independently rechecks the runtime, selected device, file and memory before spawning.
 
 ### Managed image execution
 
-ImageJobs owns one in-memory job. Rust reserves the CPU runtime operation while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. The CPU route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Cancellation targets the exact ID through preparation and running. Saving is the commit boundary.
+ImageJobs owns one in-memory job. Rust reserves the runtime while Chat is unloaded, holds the image package lock through verification and execution, and starts only the pinned CLI through ProcessManager. Each route uses Euler, one image, at most eight threads and a 30-minute runtime limit. The application polls snapshots while active, including across workspace changes. Cancellation targets the exact ID through preparation and running. Saving is the commit boundary.
 
 The progress decoder reads the [pinned CLI's console format](https://github.com/leejet/stable-diffusion.cpp/blob/master-1283-9c4cbc6/src/core/console_output.cpp). It accepts only increasing sampling counts for the running job and the requested total. `sampling` stays null until a complete frame arrives. It then carries `completed`, `total` and optional `etaSeconds` for sampling only. The last step leaves decoding, validation and PNG publication outstanding. Only successful publication marks a job complete.
 
 After launch, `memory` records the RAM estimate used for admission. On Windows the job duplicates the owned child handle before handing the child to its supervisor. It reads the operating system's [peak working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) while polling the process and once more on normal exit. The job keeps the highest successful read. If no reading succeeds, `peakWorkingSetBytes` stays null. The handle is released with the job and never enters process history.
+
+When `vulkanDevice` is absent or null the worker uses the CPU package. Otherwise the worker verifies the Vulkan package and checks the requested index and name against its fresh probe before opening the checkpoint. A mismatch fails the job. Only the numeric index enters the fixed backend argument. See HARDWARE_ACCELERATION.md for the memory policy.
 
 The worker re-encodes decoded pixels and publishes a unique file without overwriting prior results. The image repository inserts the job ID, generation parameters, model name/ID, memory report and package ID into `outputs`. It excludes both prompts. A failed insert removes the published file. Older rows without a memory report still open.
 
