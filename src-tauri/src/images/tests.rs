@@ -50,28 +50,128 @@ fn publish_fixture(app: &AppState, id: Uuid) -> PathBuf {
     stage.publish(&app.database, &params).unwrap().into()
 }
 
+#[derive(Clone, Copy)]
+struct LocalCheckpoint {
+    variable: &'static str,
+    family: &'static str,
+    side: u32,
+}
+
+const SD1: LocalCheckpoint = LocalCheckpoint {
+    variable: "NEURALOC_TEST_SD1",
+    family: "SD 1.x",
+    side: 512,
+};
+const SDXL: LocalCheckpoint = LocalCheckpoint {
+    variable: "NEURALOC_TEST_SDXL",
+    family: "SDXL base",
+    side: 1024,
+};
+
+impl LocalCheckpoint {
+    fn dimensions(self, size: Option<&str>) -> Option<(u32, u32)> {
+        let (width, height) = match size {
+            None => (self.side, self.side),
+            Some(size) => {
+                let (w, h) = size.split_once('x')?;
+                (w.parse().ok()?, h.parse().ok()?)
+            }
+        };
+        crate::models::validate_image_parameters(width, height, 8, 7.0, Some(42)).ok()?;
+        Some((width, height))
+    }
+}
+
+#[test]
+fn local_checkpoint_trials_cover_both_families_and_only_supported_sizes() {
+    assert_ne!(SD1.variable, SDXL.variable);
+    for (case, side, gib) in [(SD1, 512, 8u64), (SDXL, 1024, 14)] {
+        assert_eq!(case.dimensions(None), Some((side, side)));
+        assert_eq!(case.dimensions(Some("448x320")), Some((448, 320)));
+        for size in [
+            "",
+            "512",
+            "256x0",
+            "255x512",
+            "512x513",
+            "1088x512",
+            "512x512x2",
+        ] {
+            assert_eq!(case.dimensions(Some(size)), None, "{size}");
+        }
+        for backend in [ImageBackend::Cpu, ImageBackend::Vulkan] {
+            let vulkan = backend == ImageBackend::Vulkan;
+            let preflight = ImagePreflight::estimate(
+                case.family,
+                2 << 30,
+                4 << 30,
+                (side, side),
+                vulkan,
+                &crate::hardware::MemoryInfo {
+                    total_bytes: 32 << 30,
+                    available_bytes: 24 << 30,
+                },
+            )
+            .unwrap();
+            let memory = ImageMemory::at_launch(&preflight, None);
+            assert!(memory.valid_for(backend));
+            assert_eq!(memory.estimated_ram_bytes, gib << 30);
+            let saved = serde_json::to_value(memory).unwrap();
+            assert_eq!(saved["ramAtLaunch"]["family"], case.family);
+            assert_eq!(saved["vramEstimate"].is_object(), vulkan);
+        }
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn selected_vulkan_index() -> u8 {
+    std::env::var("NEURALOC_TEST_VULKAN_INDEX")
+        .expect("Select a Vulkan device explicitly")
+        .parse()
+        .expect("Expected a Vulkan device index")
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[tokio::test]
 #[ignore = "requires NEURALOC_TEST_SD1 and NEURALOC_SD_CPU_ZIP, runs real CPU inference"]
 async fn generates_and_cancels_local_sd1() {
-    exercise_sd1(None).await;
+    exercise_checkpoint(SD1, None).await;
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[tokio::test]
 #[ignore = "requires NEURALOC_TEST_SD1, NEURALOC_SD_VULKAN_ZIP and NEURALOC_TEST_VULKAN_INDEX"]
 async fn generates_and_cancels_local_sd1_vulkan() {
-    let index = std::env::var("NEURALOC_TEST_VULKAN_INDEX")
-        .unwrap()
-        .parse::<u8>()
-        .unwrap();
-    exercise_sd1(Some(index)).await;
+    exercise_checkpoint(SD1, Some(selected_vulkan_index())).await;
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-async fn exercise_sd1(index: Option<u8>) {
-    let checkpoint = std::env::var("NEURALOC_TEST_SD1")
-        .expect("Set NEURALOC_TEST_SD1 to a trusted SD 1.x .safetensors file");
+#[tokio::test]
+#[ignore = "requires NEURALOC_TEST_SDXL and NEURALOC_SD_CPU_ZIP, runs real CPU inference"]
+async fn generates_and_cancels_local_sdxl() {
+    exercise_checkpoint(SDXL, None).await;
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "requires NEURALOC_TEST_SDXL, NEURALOC_SD_VULKAN_ZIP and NEURALOC_TEST_VULKAN_INDEX"]
+async fn generates_and_cancels_local_sdxl_vulkan() {
+    exercise_checkpoint(SDXL, Some(selected_vulkan_index())).await;
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+async fn exercise_checkpoint(case: LocalCheckpoint, index: Option<u8>) {
+    let checkpoint = std::env::var(case.variable).unwrap_or_else(|_| {
+        panic!(
+            "Set {} to a trusted {} .safetensors file",
+            case.variable, case.family
+        )
+    });
+    let size = std::env::var_os("NEURALOC_TEST_IMAGE_SIZE")
+        .map(|value| value.into_string().expect("Expected WIDTHxHEIGHT"));
+    let (width, height) = case
+        .dimensions(size.as_deref())
+        .expect("Set NEURALOC_TEST_IMAGE_SIZE to a supported WIDTHxHEIGHT, e.g. 512x512");
     let (backend, variable) = match index {
         None => (ImageBackend::Cpu, "NEURALOC_SD_CPU_ZIP"),
         Some(_) => (ImageBackend::Vulkan, "NEURALOC_SD_VULKAN_ZIP"),
@@ -80,7 +180,7 @@ async fn exercise_sd1(index: Option<u8>) {
     let dir = Directory::new();
     let app = AppState::new(&dir.0).unwrap();
     let model_id = app.models.import_image(&checkpoint).unwrap();
-    assert_eq!(app.models.list_images().unwrap()[0].family, "SD 1.x");
+    assert_eq!(app.models.list_images().unwrap()[0].family, case.family);
     let jobs = app.images.clone();
     app.processes
         .run_test_with_cleanup(async move {
@@ -108,12 +208,12 @@ async fn exercise_sd1(index: Option<u8>) {
                     negative_prompt: String::new(),
                     seed: Some(42),
                     steps: 8,
-                    width: 512,
-                    height: 512,
+                    width,
+                    height,
                     cfg_scale: 7.0,
                 };
                 let preflight = jobs.models.preflight_image(&input).unwrap();
-                eprintln!("Preflight {preflight:?}");
+                eprintln!("{backend:?} {width}x{height} preflight {preflight:?}");
                 let id = jobs.start(input).unwrap().id;
                 let mut stopped = false;
                 let status = tokio::time::timeout(Duration::from_secs(32 * 60), async {
@@ -138,13 +238,19 @@ async fn exercise_sd1(index: Option<u8>) {
                 assert_eq!(status.vulkan_device, selected);
                 assert!(status.error.is_none(), "{:?}", status.error);
                 let memory = status.memory.unwrap();
+                assert!(memory.ram_at_launch.is_some() && memory.valid_for(backend));
                 assert_eq!(preflight.estimated_ram_bytes, memory.estimated_ram_bytes);
                 assert_eq!(preflight.vram_estimate, memory.vram_estimate);
+                let readings = serde_json::to_value(memory).unwrap();
+                assert_eq!(readings["ramAtLaunch"]["family"], case.family);
                 eprintln!(
-                    "Elapsed {} s, launch estimate {} bytes, peak working set {:?} bytes",
-                    status.elapsed_seconds,
-                    memory.estimated_ram_bytes,
-                    memory.peak_working_set_bytes
+                    "{} after {} s, memory {readings}",
+                    if cancel {
+                        "Cancellation trial"
+                    } else {
+                        "Generation trial"
+                    },
+                    status.elapsed_seconds
                 );
                 if cancel {
                     assert!(stopped && status.phase == Phase::Cancelled);
@@ -157,6 +263,10 @@ async fn exercise_sd1(index: Option<u8>) {
                         Some((8, 8))
                     );
                     assert!(jobs.preview(id, false).is_ok());
+                    let page = jobs.list(0).unwrap();
+                    assert_eq!(page.items[0].id, id.to_string());
+                    let saved = page.items[0].parameters.as_ref().unwrap();
+                    assert_eq!(serde_json::to_value(saved.memory).unwrap(), readings);
                 }
                 assert_eq!(jobs.list(0).unwrap().total, 1);
                 assert_eq!(jobs.processes.active_count().await, 0);
@@ -164,13 +274,21 @@ async fn exercise_sd1(index: Option<u8>) {
             jobs.packages.uninstall(backend.package_id()).await.unwrap();
         })
         .await;
+    let before = app.images.list(0).unwrap();
     drop(app);
     let reopened = AppState::new(&dir.0).unwrap();
     let page = reopened.images.list(0).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, before.items[0].id);
     let saved = page.items[0].parameters.as_ref().unwrap();
+    assert_eq!((saved.width, saved.height), (width, height));
     assert_eq!(saved.backend, backend);
     assert_eq!(saved.vulkan_device.as_ref().map(|d| d.index), index);
     let memory = saved.memory.unwrap();
+    assert_eq!(
+        serde_json::to_value(memory).unwrap(),
+        serde_json::to_value(before.items[0].parameters.as_ref().unwrap().memory).unwrap()
+    );
     assert!(memory.estimated_ram_bytes > 0 && memory.peak_working_set_bytes.is_some());
     let id = Uuid::parse_str(&page.items[0].id).unwrap();
     assert!(reopened.images.preview(id, true).is_ok());
