@@ -32,7 +32,9 @@ export function ImageCatalog({ models, historyJob }: CatalogSource) {
     ]).then(([snapshot, online, library]) => {
       if (current) setData({ snapshot, online, library });
     }).catch((reason) => {
-      if (current) setError(reason?.message ?? "Could not load the signed image catalog.");
+      if (!current) return;
+      setData(null);
+      setError(reason?.message ?? "Could not load the signed image catalog.");
     });
     return () => { current = false; };
   }, [refresh, history, completed]);

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { formatDownloadSize } from "../utils/format";
+import demoImageEntry from "../../catalog/image.json";
 import llamaManifest from "../../src-tauri/manifests/llama-cpp-b9986-windows-x86_64-cpu.json";
 import imageManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-cpu.json";
 import vulkanManifest from "../../src-tauri/manifests/sd-cpp-9c4cbc6-windows-x86_64-vulkan.json";
@@ -139,8 +140,7 @@ export const bridge = {
   async getImageCatalog(): Promise<ImageCatalogSnapshot> {
     if (isTauri()) return invoke<ImageCatalogSnapshot>("get_image_catalog");
     if (!import.meta.env.DEV) throw new Error("Catalog verification requires the desktop app.");
-    const { default: entry } = await import("../../catalog/image.json");
-    return { entry, side: 512, estimate: null, demo: true };
+    return { entry: demoImageEntry, side: 512, estimate: null, demo: true };
   },
 
   async confirmImageDownload(entry: ImageCatalogEntry): Promise<boolean> {

@@ -4,6 +4,8 @@ import { bridge } from "../../services/bridge";
 import { useAppStore } from "../../stores/app-store";
 import { DownloadRow } from "./DownloadRow";
 import { ImageCatalog } from "../images/ImageCatalog";
+// Routing hint only. ImageCatalog independently verifies the signed entry and matches the job ID.
+import { id as imageCatalogId } from "../../../catalog/image.json";
 import type { CatalogSnapshot, ModelRecord } from "../../types/domain";
 import { formatBytes, formatDownloadSize } from "../../utils/format";
 import { fitLabel, modelFitTitle } from "../chat/model-selection";
@@ -22,8 +24,10 @@ export function ModelCatalog({ models, downloadsOnly, browse, installedAction }:
   const [quant, setQuant] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const needsChatCatalog = !downloadsOnly || downloads.some((job) => job.catalogId !== imageCatalogId);
 
   useEffect(() => {
+    if (!needsChatCatalog) return;
     let current = true;
     setSnapshot(null);
     setError(null);
@@ -36,28 +40,32 @@ export function ModelCatalog({ models, downloadsOnly, browse, installedAction }:
       if (current) setError(reason?.message ?? "The model catalog could not be verified.");
     });
     return () => { current = false; };
-  }, [refresh]);
+  }, [refresh, needsChatCatalog]);
 
-  if (error) return <div role="alert" className="error-banner"><AlertTriangle size={16} />
+  const catalogStatus = error ? <div role="alert" className="error-banner"><AlertTriangle size={16} />
     <span>{error}</span><button title="Retry verification" aria-label="Retry verification" type="button"
-      onClick={() => setRefresh(refresh + 1)}><RefreshCw size={15} /></button></div>;
-  if (!snapshot) return <div className="loading-state"><LoaderCircle className="spin" size={16} /> Verifying catalog...</div>;
+      onClick={() => setRefresh(refresh + 1)}><RefreshCw size={15} /></button></div>
+    : <div className="loading-state"><LoaderCircle className="spin" size={16} /> Verifying catalog...</div>;
 
-  const { catalog, estimates } = snapshot;
-  const matches = filterCatalog(catalog.entries, query, quant);
-  const quants = [...new Set(catalog.entries.map((entry) => entry.quantization))];
   const warning = downloadError && <div className="error-banner" role="alert">{downloadError}</div>;
   if (downloadsOnly) return <section aria-label="Download history">
     {warning}
+    {needsChatCatalog && !snapshot && catalogStatus}
     {downloads.length ? downloads.map((job) => {
-      const entry = catalog.entries.find((item) => item.id === job.catalogId);
+      if (job.catalogId === imageCatalogId) return <ImageCatalog key={job.catalogId} historyJob={job} />;
+      if (!snapshot) return null;
+      const entry = snapshot.catalog.entries.find((item) => item.id === job.catalogId);
       return entry ? <DownloadRow key={entry.id} entry={entry} job={job} online={online}
         installed={catalogMatch(entry, models) === "Installed"} /> :
-        <ImageCatalog key={job.catalogId} historyJob={job} />;
+        <div className="warning-banner" key={job.catalogId}>{job.catalogId} is no longer in the signed catalog.</div>;
     }) : <div className="empty-state"><h2>No model downloads</h2>
       <button className="secondary-button" type="button" onClick={browse}><Search size={15} /> Browse catalog</button>
     </div>}
   </section>;
+  if (!snapshot) return catalogStatus;
+  const { catalog, estimates } = snapshot;
+  const matches = filterCatalog(catalog.entries, query, quant);
+  const quants = [...new Set(catalog.entries.map((entry) => entry.quantization))];
   return <section aria-label="Model catalog">
     {warning}
     <div className="catalog-filters">
