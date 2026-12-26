@@ -209,6 +209,8 @@ Dependencies: step 1 import pipeline, step 3 metadata validation, the verified d
 
 Implemented: a separate Images library for local SD 1.x and SDXL base safetensors candidates, bounded header inspection, persistent records, search, recheck and metadata-only removal. Fixture tests do not require inference or a GPU.
 
+Images also offers a signed, opt-in Stable Diffusion 1.5 download with a 512 × 512 RAM preview. The loopback fixture passed pause, range resume across restart, verification, indexing and recovery of a removed record. The native Windows app displayed the signed entry offline and recovered a synthetic interrupted transfer as paused in both Images and Downloads. Keep live downloads and real generation tests opt-in.
+
 The pinned Windows x64 stable-diffusion.cpp `9c4cbc6` CPU and Vulkan packages support install, import, verification, capability probes and uninstall. Both real ZIP tests passed without model weights. The desktop device picker detected Intel Graphics and an RTX 5070 Laptop GPU. CPU is the default.
 
 For both runtimes, Rust checks request limits, revalidates the indexed file and estimates system RAM using a fresh sample and system reserve. Preflight launches no engine. Images shows NVIDIA memory at detection, at launch and during generation for uniquely matched GPUs. Gallery preserves device-wide readings. Per-model GPU memory estimates remain open.
@@ -219,7 +221,7 @@ Gallery browses saved images across restarts, shows per-file errors and bounded 
 
 Run the CPU and Vulkan tests separately when a trusted single-file checkpoint is available and RAM permits. Compare the observed working set with the preflight estimate and check the native desktop workflow. Confirm real CLI step reporting. Record the GPU-wide launch reading, lowest free memory and sample count alongside the process RAM report. Account for other applications when interpreting these readings. SDXL validation and CUDA support remain pending.
 
-Deferred desktop checks: test the Step 8 download through full app restart and Chat selection; separately import a real known SD 1.x or SDXL base checkpoint and confirm it persists in Images but never appears in Chat. Do not treat a header check as image-generation acceptance.
+Remaining desktop checks include a Step 8 download through restart and Chat selection. When live image testing is requested, verify the full SD 1.5 transfer and recovery on the public host. Check that the verified checkpoint persists in Images and stays out of Chat. Verify generation separately.
 
 ## Recommended Checkpoints
 
